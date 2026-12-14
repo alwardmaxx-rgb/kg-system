@@ -1,0 +1,11 @@
+# التشغيل السريع للتجربة: docker compose up -d   ثم افتح http://عنوان-السيرفر:3000
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./data:/data
+    environment:
+      - TZ=Asia/Aden

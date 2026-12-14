@@ -1,0 +1,35 @@
+# التشغيل مع نطاق (دومين) وشهادة HTTPS تلقائية عبر Caddy
+# 1) اجعل النطاق يشير إلى عنوان السيرفر   2) عدّل النطاق في ملف Caddyfile
+# 3) docker compose -f docker-compose.https.yml up -d
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    expose:
+      - "3000"
+    volumes:
+      - ./data:/data
+    environment:
+      - TZ=Asia/Aden
+      - TRUST_PROXY=1
+      - COOKIE_SECURE=1
+      # نطاق تطبيق العملاء (اختياري)، مثل app.khaldonexchange.com
+      # - CUSTOMER_HOST=app.example.com
+      # مزوّد الرسائل النصية لرموز التحقق (انظر README)
+      # - SMS_WEBHOOK_URL=https://...
+      # - SMS_WEBHOOK_TOKEN=...
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+volumes:
+  caddy_data:
+  caddy_config:

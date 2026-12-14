@@ -1,0 +1,10 @@
+# نسخة تجريبية على Render (الخطة المجانية). البيانات وهمية وتُنشأ من جديد عند كل تشغيل.
+services:
+  - type: web
+    name: kg-demo
+    runtime: docker
+    plan: free
+    healthCheckPath: /healthz
+    envVars:
+      - key: DEMO
+        value: "1"

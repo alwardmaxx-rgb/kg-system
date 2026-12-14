@@ -1,0 +1,16 @@
+{
+  "name": "kg-internal-system",
+  "version": "2.0.0",
+  "description": "خلدون جميل للصرافة والتحويلات - النظام الداخلي والمحاسبي وتطبيق العملاء",
+  "private": true,
+  "main": "server.js",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.js",
+    "backup": "node --disable-warning=ExperimentalWarning -e \"require('./server.js').backup();process.exit(0)\"",
+    "test": "node --disable-warning=ExperimentalWarning test/api.test.js && node --disable-warning=ExperimentalWarning test/app.test.js",
+    "demo": "node --disable-warning=ExperimentalWarning demo.js"
+  }
+}
