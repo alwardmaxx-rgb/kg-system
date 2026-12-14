@@ -319,6 +319,7 @@ npm start
 | `SMS_WEBHOOK_URL` / `SMS_WEBHOOK_TOKEN` | — | مزوّد الرسائل النصية لرموز التحقق |
 | `FILE_KEY` | يُنشأ في `data/file.key` | مفتاح تشفير وثائق الهوية (32 بايت بصيغة base64) |
 | `OTP_DEV` | 0 | 1 = يعرض رمز التحقق في الشاشة. للتجربة فقط |
+| `ANDROID_PACKAGE` / `ANDROID_SHA256` | — | لربط تطبيق Google Play بالموقع (اسم الحزمة وبصمة مفتاح التوقيع، وتفصل بين أكثر من بصمة بفاصلة) |
 
 **خلف Nginx:** أضف `proxy_buffering off;` لمسار `/api/events`، حتى يعمل التحديث اللحظي.
 

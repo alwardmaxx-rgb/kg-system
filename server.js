@@ -445,6 +445,12 @@ async function handle(req, res) {
     res.writeHead(302, { Location: '/app/' }); return res.end();
   }
   if (p === '/app') { res.writeHead(302, { Location: '/app/' }); return res.end(); }
+  /* ربط تطبيق أندرويد (Google Play) بالموقع: يُضبط ANDROID_PACKAGE و ANDROID_SHA256 من بيانات حزمة التطبيق */
+  if (req.method === 'GET' && p === '/.well-known/assetlinks.json') {
+    const pkg = process.env.ANDROID_PACKAGE, shas = String(process.env.ANDROID_SHA256 || '').split(',').map((x) => x.trim()).filter(Boolean);
+    if (!pkg || !shas.length) return send(res, 404, { error: 'not configured' });
+    return send(res, 200, [{ relation: ['delegate_permission/common.handle_all_urls'], target: { namespace: 'android_app', package_name: pkg, sha256_cert_fingerprints: shas } }], { 'Cache-Control': 'public, max-age=3600' });
+  }
   if (p.startsWith('/app/api/')) return capp.handle(req, res, url, helpers);
   if (req.method === 'GET' && p.startsWith('/app/')) {
     let f = p.slice(5) || 'index.html';
