@@ -11,7 +11,7 @@ try { fs.rmSync(DEMO_DIR, { recursive: true, force: true }); fs.mkdirSync(DEMO_D
 catch (e) { DEMO_DIR = path.join(require('os').tmpdir(), 'kg-demo'); fs.rmSync(DEMO_DIR, { recursive: true, force: true }); }
 process.env.DATA_DIR = DEMO_DIR;
 process.env.OTP_DEV = '1';
-const { server } = require('./server.js');
+const { server, db } = require('./server.js');
 const crypto=require('crypto');
 const B='http://127.0.0.1:'+PORT;
 class C{constructor(){this.c=''}async r(m,u,b){const x=await fetch(B+u,{method:m,headers:{'Content-Type':'application/json','X-KG':'1',...(this.c?{Cookie:this.c}:{})},body:b?JSON.stringify(b):undefined});const s=x.headers.get('set-cookie');if(s)this.c=s.split(';')[0];const d=await x.json().catch(()=>({}));if(x.status!==200)throw new Error(u+' '+JSON.stringify(b).slice(0,120)+' => '+d.error);return d}
@@ -91,6 +91,15 @@ async function seedApp(gm,S,I,MS,ag){
   if(ch){ await S.act('chatReply',{chatId:ch.id,text:'وعليكم السلام. الحوالة جاهزة للتسليم الآن عند الوكيل في أكساراي.'}); await S.act('chatReply',{chatId:ch.id,text:'يحتاج المستفيد جواز السفر ورقم الحوالة فقط.'}); }
   await c.r('POST','/app/api/action',{type:'chatSend',payload:{text:'تمام، شكراً لكم.'}});
   await c.r('POST','/app/api/action',{type:'profileRequest',payload:{name:'عبدالله محمد علي الحميري'}});
+  // حساب المالك للتجربة: الجوال +967775086874. كلمة المرور محفوظة هنا مشفّرة فقط (scrypt)، لا نصّها.
+  const ownerId=crypto.randomUUID().replace(/-/g,'').slice(0,16), now=new Date().toISOString();
+  db.prepare("INSERT INTO customers (id,name,phone,branch,id_no,kyc,cls,status,note,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)").run(ownerId,'مستخدم تجريبي','+967775086874','صنعاء',null,'full','vip','active','حساب المالك للتجربة','demo',now);
+  db.prepare("INSERT INTO cust_auth (customer_id,pass,approved,created_at) VALUES (?,?,1,?)").run(ownerId,'scrypt$vQOP2x8qgz6vPgNWogJCgw==$sOYGv5xXzn4yWRR2mZgjWIiajxBQW7ziJK9URKGwe6Jh2DDY0bPzDjsVhwVGN2uYpmwyPCJVwiDYX6CS6q86Jw==',now);
+  db.prepare("INSERT INTO kyc (customer_id,status,doc_type,updated_at) VALUES (?,'approved','id',?)").run(ownerId,now);
+  await S.op('deposit',{customerId:ownerId,currency:'USD',amount:'2500'});
+  await S.op('deposit',{customerId:ownerId,currency:'SAR',amount:'7800'});
+  await S.op('deposit',{customerId:ownerId,currency:'YER',amount:'1350000'});
+  await S.op('transfer',{source:'cash',senderName:'فهد العمري',senderPhone:'+966500000111',benName:'مستخدم تجريبي',benPhone:'+967775086874',country:'اليمن',payoutKind:'branch',payoutBranch:'صنعاء',currency:'USD',amount:'350'});
 }
 
 function printInfo(){
@@ -118,6 +127,8 @@ function printInfo(){
                كلمة المرور: pass12345
     711000222  سارة أحمد · بانتظار مراجعة الهوية
                كلمة المرور: pass12345
+    775086874  حسابك التجريبي · مفعّل وله أرصدة وحوالة واردة
+               كلمة المرور: التي اخترتها
 
   رمز التحقق عند التسجيل يظهر في الشاشة نفسها (نسخة تجريبية).
   للإيقاف: Ctrl + C

@@ -70,6 +70,7 @@ async function api(url, body) {
 }
 async function act(type, payload, idem) {
   var r = await api('/app/api/action', { type: type, payload: payload || {}, idem: idem });
+  if (!r.quiet) haptic();
   await loadState(true);
   return r;
 }
@@ -128,8 +129,9 @@ function render() {
   if (S.st && (v === 'welcome' || v === 'login' || v === 'register' && S.reg.step < 3 || v === 'pin' || v === 'forgot')) v = S.view = 'home';
   var body = (VIEWS[v] || VIEWS.welcome)();
   var nav = S.st && NAV_VIEWS.indexOf(v) >= 0;
+  var entering = S._lastView !== v; S._lastView = v;
   document.getElementById('root').innerHTML = (S.offline ? '<div class="offline">' + esc(t('offline_banner', { at: S.savedAt ? fmtDate(S.savedAt) : '—' })) + '</div>' : '') +
-    '<main class="screen' + (nav ? ' withnav' : '') + '">' + body + '</main>' + (nav ? bottomNav(v) : '');
+    '<main class="screen' + (nav ? ' withnav' : '') + (entering ? ' enter' : '') + '">' + body + '</main>' + (nav ? bottomNav(v) : '');
   afterRender(v);
 }
 var NAV_VIEWS = ['home', 'account', 'transfer', 'rates', 'chat', 'withdraw', 'exchange', 'inquiry', 'profile', 'notes', 'branches', 'requests', 'kyc'];
@@ -137,7 +139,8 @@ function bottomNav(v) {
   var unreadChat = ((S.st && S.st.chats) || []).some(function (c) { return c.messages.some(function (m) { return m.sender !== 'c' && !m.readAt; }); });
   var items = [['home', 'home', t('nav.home')], ['account', 'doc', t('nav.account')], ['transfer', 'swap', t('nav.transfer')], ['rates', 'chart', t('nav.rates')], ['chat', 'chat', t('nav.chat')]];
   return '<nav class="bnav" aria-label="' + esc(t('nav.label')) + '">' + items.map(function (x) {
-    return '<button data-go="' + x[0] + '" class="' + (v === x[0] ? 'on' : '') + '"' + (v === x[0] ? ' aria-current="page"' : '') + '>' + icon(x[1]) + '<span>' + esc(x[2]) + '</span>' + (x[0] === 'chat' && unreadChat ? '<i class="dot"></i>' : '') + '</button>';
+    var fab = x[0] === 'transfer';
+    return '<button data-go="' + x[0] + '" class="' + (fab ? 'fab ' : '') + (v === x[0] ? 'on' : '') + '"' + (v === x[0] ? ' aria-current="page"' : '') + '>' + (fab ? '<i class="fabc">' + icon(x[1]) + '</i>' : icon(x[1])) + '<span>' + esc(x[2]) + '</span>' + (x[0] === 'chat' && unreadChat ? '<i class="dot"></i>' : '') + '</button>';
   }).join('') + '</nav>';
 }
 function back(to) { return '<button class="back" data-go="' + (to || (S.st ? 'home' : 'welcome')) + '" aria-label="' + esc(t('back')) + '">' + icon('back') + '</button>'; }
@@ -222,7 +225,7 @@ VIEWS.kyc = function (inReg) {
 /* ---------- الرئيسية ---------- */
 VIEWS.home = function () {
   var st = S.st, m = me(), unread = st.notes.filter(function (n) { return !n.read; }).length;
-  var h = '<header class="homehd"><span class="mini"><img src="/app/logo-mark.png" alt=""></span><div class="grow"><span class="muted small">' + esc(t('hello')) + '</span><b>' + esc(m.name) + '</b></div>' +
+  var h = '<header class="homehd"><span class="mini"><img src="/app/logo-mark.png" alt=""></span><div class="grow"><span class="muted small">' + esc(new Date().getHours() < 12 ? t('good_morning') : t('good_evening')) + '</span><b>' + esc(m.name.split(' ').slice(0, 2).join(' ')) + '</b></div>' +
     '<button class="iconbtn" data-go="notes" aria-label="' + esc(t('notes')) + '">' + icon('bell') + (unread ? '<i class="badge">' + unread + '</i>' : '') + '</button><button class="iconbtn" data-go="profile" aria-label="' + esc(t('profile')) + '">' + icon('user') + '</button></header>';
   if (!m.approved) {
     var k = st.kyc.status;
@@ -258,10 +261,20 @@ function activityList(n) {
   if (st.movements) st.movements.filter(function (mv) { return !/حوالة صادرة|مصارفة/.test(mv.memo); }).forEach(function (mv) { items.push({ at: mv.at, html: '<div class="op">' + glyph(mv.amount > 0 ? 'download' : 'swap', mv.amount > 0 ? 'in' : 'out') + '<div class="grow"><b>' + esc(mv.amount > 0 ? t('mv.in') : t('mv.out')) + '</b><small><span>' + fmtDate(mv.at) + '</span></small></div><div class="end"><b class="' + (mv.amount > 0 ? 'pos' : '') + '">' + money(mv.amount, mv.currency, true) + '</b></div></div>' }); });
   items.sort(function (a, b) { return a.at < b.at ? 1 : -1; });
   items = items.slice(0, n || 100);
-  return items.length ? '<div class="ops">' + items.map(function (i) { return i.html; }).join('') + '</div>' : '<div class="empty">' + esc(t('no_ops')) + '</div>';
+  if (!items.length) return '<div class="empty">' + esc(t('no_ops')) + '</div>';
+  var groups = [], cur = null;
+  items.forEach(function (i) { var k = dayLabel(i.at); if (!cur || cur.k !== k) { cur = { k: k, list: [] }; groups.push(cur); } cur.list.push(i.html); });
+  return groups.map(function (g) { return '<div class="dayhead">' + esc(g.k) + '</div><div class="ops">' + g.list.join('') + '</div>'; }).join('');
 }
 var RS = { new: 'blue', awaiting_payment: 'gold', claimed: 'warn', in_progress: 'warn', waiting_customer: 'gold', awaiting_approval: 'purple', ready: 'blue', done: 'ok', rejected: 'bad', cancelled: 'mute', expired: 'mute' };
 var TS = { ready: 'blue', processing: 'warn', on_hold: 'purple', paid: 'ok', cancelled: 'mute' };
+function dayLabel(iso) {
+  var d = new Date(iso), t0 = new Date(); t0.setHours(0, 0, 0, 0);
+  var diff = Math.round((t0 - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 864e5);
+  if (diff <= 0) return t('today'); if (diff === 1) return t('yesterday');
+  return d.toLocaleDateString(loc(), { weekday: 'long', day: 'numeric', month: 'long' });
+}
+function haptic() { try { if (navigator.vibrate) navigator.vibrate(12); } catch (e) {} }
 function glyph(n, cls) { return '<span class="glyph ' + (cls || '') + '">' + icon(n) + '</span>'; }
 function pill(cls, txt) { return '<span class="pill ' + cls + '">' + esc(txt) + '</span>'; }
 function reqTitle(r) {
@@ -683,6 +696,7 @@ document.addEventListener('click', async function (ev) {
   if (d.rate) { act('chatRate', { chatId: d.chat, rating: Number(d.rate) }).then(function () { toast(t('thanks_rating')); }, showErr); return; }
   if (d.note) { var ref = d.note; if (/^req:/.test(ref)) { S._reqId = ref.slice(4); go('home'); openModal(reqSheet(S._reqId), 'req'); } else if (/^transfer:/.test(ref)) { var tr = S.st.transfers.find(function (y) { return y.id === ref.slice(9); }); if (tr) { S.form = { no: tr.no, found: tr.no }; go('inquiry', true); } } else if (/^chat:/.test(ref)) go('chat'); else if (/^kyc/.test(ref)) go('kyc'); else if (/^rate:/.test(ref)) go('rates'); return; }
   if (d.key) {
+    haptic();
     var v = S.form.pin || '';
     if (d.key === '⌫') v = v.slice(0, -1); else if (v.length < 4) v += d.key;
     S.form.pin = v; render();
@@ -769,6 +783,15 @@ function afterRender(v) {
     if (ch && ch.messages.some(function (x) { return x.sender !== 'c' && !x.readAt; }) && !afterRender.reading) { afterRender.reading = true; api('/app/api/action', { type: 'chatRead', payload: { chatId: ch.id } }).finally(function () { afterRender.reading = false; }); }
   }
   var ib = document.getElementById('installBtn'); if (ib && deferredInstall) ib.hidden = false;
+  if (v === 'home' && !S._counted) {
+    S._counted = true;
+    if (!window.matchMedia || !matchMedia('(prefers-reduced-motion: reduce)').matches) document.querySelectorAll('.note-card .amt').forEach(function (el) {
+      var txt = el.firstChild && el.firstChild.nodeType === 3 ? el.firstChild : null; if (!txt) return;
+      var final = txt.nodeValue, m = /^([\d,]+)(\.\d+)?$/.exec(final); if (!m) return;
+      var target = Number(final.replace(/,/g, '')), dec = m[2] ? m[2].length - 1 : 0, t0 = performance.now();
+      (function step(now) { var k = Math.min(1, (now - t0) / 700), e = 1 - Math.pow(1 - k, 3); txt.nodeValue = (target * e).toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec }); if (k < 1) requestAnimationFrame(step); else txt.nodeValue = final; })(t0);
+    });
+  }
   var nt = document.getElementById('notes');
   if (nt) nt.addEventListener('scroll', function () {
     var cards = nt.children, w = cards[0] ? cards[0].offsetWidth + 12 : 1, i = Math.round(Math.abs(nt.scrollLeft) / w);

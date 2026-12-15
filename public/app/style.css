@@ -268,3 +268,31 @@ h1{font-size:25px;margin:0;line-height:1.3}h2{font-size:18px;margin:0;line-heigh
   @keyframes glow{from{opacity:0}to{opacity:.92}}
   .sheet{animation:up .2s ease-out}@keyframes up{from{transform:translateY(28px);opacity:.6}}
 }
+
+/* ---------- لمسات حديثة ---------- */
+.boot{flex-direction:column}
+.bootmark{width:110px;height:122px;border-radius:999px 999px 22px 22px;background:radial-gradient(120% 70% at 50% 100%,#2A2114 0%,#0D0A07 70%);border:1px solid #3B2F20;display:flex;align-items:flex-end;justify-content:center;padding:0 22px 26px;box-shadow:0 0 0 6px rgba(201,162,74,.08)}
+.bootmark img{width:100%;height:auto}
+/* زر التحويل البارز في الشريط السفلي */
+.bnav{grid-template-columns:1fr 1fr 1.15fr 1fr 1fr;overflow:visible}
+.bnav button.fab{justify-content:flex-end;color:var(--gold)}
+.bnav button.fab::before{display:none}
+.bnav .fabc{position:absolute;top:-30px;left:50%;transform:translateX(-50%);width:58px;height:58px;border-radius:20px;background:linear-gradient(160deg,#E2C271 0%,var(--gold-fill) 55%,#A9802E 100%);color:var(--on-gold);display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 5px var(--bg),0 12px 24px -8px rgba(201,162,74,.65)}
+.bnav .fabc .ic{width:27px;height:27px;stroke-width:2}
+.bnav button.fab.on .fabc{box-shadow:0 0 0 5px var(--bg),0 0 0 7px var(--tint-line),0 12px 24px -8px rgba(201,162,74,.65)}
+/* عناوين الأيام في سجل العمليات */
+.dayhead{font-size:13px;color:var(--muted);font-weight:600;margin:4px 4px -6px}
+.ops+.dayhead{margin-top:6px}
+/* الضغط على العناصر */
+.op,.note-card,.quick button,.list button,.chipbtn,.tabs button,.seg button{transition:transform .1s ease,background-color .15s}
+.op:active,.list button:active{background:color-mix(in srgb,var(--tint) 40%,transparent)}
+.note-card:active,.quick button:active,.chipbtn:active{transform:scale(.97)}
+.homehd{padding:2px 0 4px}
+.homehd .iconbtn{border-radius:99px}
+@media (prefers-reduced-motion:no-preference){
+  .screen.enter{animation:enter .26s cubic-bezier(.2,.7,.2,1)}
+  @keyframes enter{from{opacity:0;transform:translateY(8px)}}
+  .bootmark{animation:breathe 1.6s ease-in-out infinite}
+  @keyframes breathe{50%{box-shadow:0 0 0 12px rgba(201,162,74,.04)}}
+}
+.card .two>div>span{display:block;margin-bottom:2px}.card .two b{font-family:var(--kufi);font-size:18px}

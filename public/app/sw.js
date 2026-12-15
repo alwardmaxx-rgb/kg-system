@@ -1,6 +1,6 @@
 /* عامل الخدمة: يحفظ واجهة التطبيق ليفتح بسرعة ويعمل عند ضعف الإنترنت.
    البيانات نفسها لا تُحفظ هنا؛ التطبيق يحفظ آخر نسخة منها ويعرضها مع وقتها. */
-var CACHE = 'kg-app-v3';
+var CACHE = 'kg-app-v4';
 var SHELL = ['/app/', '/app/style.css', '/app/app.js', '/app/i18n.js', '/app/qr.js', '/app/logic.js', '/app/logo.png', '/app/logo-mark.png', '/app/icon-192.png', '/app/manifest.webmanifest', '/fonts/fonts.css', '/fonts/readex-pro-arabic-wght-normal.woff2', '/fonts/readex-pro-latin-wght-normal.woff2', '/fonts/reem-kufi-arabic-700-normal.woff2', '/fonts/reem-kufi-latin-700-normal.woff2'];
 self.addEventListener('install', function (e) { e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(SHELL); }).then(function () { return self.skipWaiting(); })); });
 self.addEventListener('activate', function (e) {
