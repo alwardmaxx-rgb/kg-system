@@ -400,7 +400,7 @@ const SEC_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'same-origin',
-  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 };
 function send(res, status, body, headers) {
   const isStr = typeof body === 'string' || Buffer.isBuffer(body);
@@ -424,6 +424,7 @@ const STATIC = {
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/logic.js': ['logic.js', 'text/javascript; charset=utf-8'],
   '/finui.js': ['finui.js', 'text/javascript; charset=utf-8'],
+  '/logo-mark.png': ['logo-mark.png', 'image/png'],
   '/cappui.js': ['cappui.js', 'text/javascript; charset=utf-8'],
   '/qr.js': ['app/qr.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
@@ -432,7 +433,7 @@ const STATIC = {
 
 const APP_DIR = path.join(PUBLIC_DIR, 'app');
 const APP_TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml' };
-const APP_CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+const APP_CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const helpers = { send: (res, st, body, h) => send(res, st, body, Object.assign({ 'Content-Security-Policy': APP_CSP }, h || {})), readJson, clientIp, isSecure, SEC_HEADERS };
 
 async function handle(req, res) {
@@ -452,9 +453,13 @@ async function handle(req, res) {
     return send(res, 200, [{ relation: ['delegate_permission/common.handle_all_urls'], target: { namespace: 'android_app', package_name: pkg, sha256_cert_fingerprints: shas } }], { 'Cache-Control': 'public, max-age=3600' });
   }
   if (p.startsWith('/app/api/')) return capp.handle(req, res, url, helpers);
+  if (req.method === 'GET' && /^\/fonts\/[a-z0-9-]+\.(woff2|css)$/.test(p)) {
+    return fs.readFile(path.join(PUBLIC_DIR, p), (e, b) => e ? send(res, 404, 'Not found') : send(res, 200, b, { 'Content-Type': p.endsWith('.css') ? 'text/css; charset=utf-8' : 'font/woff2', 'Cache-Control': 'public, max-age=2592000, immutable' }));
+  }
   if (req.method === 'GET' && p.startsWith('/app/')) {
     let f = p.slice(5) || 'index.html';
     if (!/^[a-z0-9._-]+$/i.test(f) || !APP_TYPES[path.extname(f)]) f = 'index.html';
+    if (f === 'logo-mark.png') return fs.readFile(path.join(PUBLIC_DIR, 'logo-mark.png'), (e, b) => e ? send(res, 404, 'Not found') : send(res, 200, b, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' }));
     if (f === 'logo.png') return fs.readFile(path.join(PUBLIC_DIR, 'logo.png'), (e, b) => e ? send(res, 404, 'Not found') : send(res, 200, b, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' }));
     if (f === 'logic.js') return fs.readFile(path.join(PUBLIC_DIR, 'logic.js'), (e, b) => e ? send(res, 404, 'Not found') : send(res, 200, b, { 'Content-Type': APP_TYPES['.js'], 'Cache-Control': 'no-cache' }));
     return fs.readFile(path.join(APP_DIR, f), (err, buf) => {

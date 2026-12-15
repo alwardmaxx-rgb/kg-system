@@ -117,20 +117,29 @@ function render() {
   var body = (core[S.view] || EXT.views[S.view])();
   root.innerHTML = '<div class="app"><aside><div class="brand"><div class="mark" aria-hidden="true"></div><div><b>خلدون جميل</b><span>النظام الداخلي</span></div></div><nav aria-label="الأقسام">' +
     nav.map(function (n) { if (n[0] === '-') return '<div class="navsep">' + esc(n[1]) + '</div>'; return '<button data-act="view" data-v="' + n[0] + '" class="' + (S.view === n[0] ? 'on' : '') + '"><span>' + n[1] + '</span>' + (n[2] ? '<span class="badge">' + n[2] + '</span>' : '') + '</button>'; }).join('') +
-    '</nav><div class="me"><div><b>' + esc(nm(S.uid)) + '</b><div class="muted small">' + esc(ROLES[r] || '') + ' · ' + esc(m.branch || '') + '</div></div>' +
+    '</nav><div class="me"><div><b>' + esc(nm(S.uid)) + '</b><div class="muted small">' + esc(ROLES[r] || '') + (m.branch ? '، فرع ' + esc(m.branch) : '') + '</div></div>' +
     '<button class="btn sm" data-act="theme">' + (S.theme === 'light' ? 'الوضع الليلي' : 'الوضع الفاتح') + '</button><button class="btn sm" data-act="pwd">تغيير كلمة المرور</button><button class="btn sm" data-act="logout">تسجيل الخروج</button></div></aside><main>' +
     (S.offline ? '<div class="notice">انقطع الاتصال بالخادم. البيانات المعروضة قد لا تكون محدّثة، وستُحدَّث تلقائياً عند عودة الاتصال.</div>' : '') + body + '</main></div>';
 }
 
+/* القمرية: نافذة صنعاء نصف الدائرية بزجاجها الملوّن، نفس رسم تطبيق العملاء */
+function archSvg() {
+  var cx = 150, cy = 152, C = ['#B8323A', '#E2A23B', '#2F8F64', '#2F6FB5', '#E2A23B', '#2F8F64', '#B8323A', '#2F6FB5', '#E2A23B'];
+  function pt(r, a) { var t = a * Math.PI / 180; return (cx + r * Math.cos(t)).toFixed(1) + ' ' + (cy + r * Math.sin(t)).toFixed(1); }
+  function ring(r1, r2, n, off) { var out = ''; for (var i = 0; i < n; i++) { var a1 = 180 + i * 180 / n, a2 = 180 + (i + 1) * 180 / n; out += '<path class="pane" d="M' + pt(r1, a1) + ' L' + pt(r2, a1) + ' A' + r2 + ' ' + r2 + ' 0 0 1 ' + pt(r2, a2) + ' L' + pt(r1, a2) + ' A' + r1 + ' ' + r1 + ' 0 0 0 ' + pt(r1, a1) + ' Z" fill="' + C[(i + off) % C.length] + '" opacity=".92"/>'; } return out; }
+  return '<svg class="glass" viewBox="0 0 300 152" aria-hidden="true"><g stroke="#F3EEE3" stroke-width="3.2" stroke-linejoin="round">' + ring(96, 140, 9, 0) + ring(50, 96, 5, 3) + '<path d="M' + pt(50, 180) + ' A50 50 0 0 1 ' + pt(50, 360) + ' Z" fill="#F3EEE3"/></g><g stroke="#C9A24A" stroke-width="1.6" fill="none">' +
+    [0, 1, 2, 3, 4, 5, 6].map(function (i) { var a = 180 + (i + 0.5) * 180 / 7; return '<path d="M' + pt(10, a) + ' L' + pt(42, a) + '"/>'; }).join('') + '</g><circle cx="150" cy="152" r="9" fill="#C9A24A"/></svg>';
+}
+function archBlock() { return '<div class="arch">' + archSvg() + '<img src="/logo-mark.png" alt="خلدون جميل"></div><p class="tag">خلدون جميل للصرافة والتحويلات</p>'; }
 function brandBlock() { return '<div class="brand"><div class="logo" aria-hidden="true"></div><div><b>خلدون جميل للصرافة والتحويلات</b><span>النظام الداخلي</span></div></div>'; }
 function renderLogin() {
-  return '<div class="center"><form class="panel login" data-form="login">' + brandBlock() + '<h2>تسجيل الدخول</h2>' +
+  return '<div class="center"><form class="panel login" data-form="login">' + archBlock() + '<h2>النظام الداخلي</h2>' +
     '<div class="field"><label for="lg-u">اسم المستخدم</label><input id="lg-u" autocomplete="username" dir="ltr" required></div>' +
     '<div class="field"><label for="lg-p">كلمة المرور</label><input id="lg-p" type="password" autocomplete="current-password" required></div>' +
     '<div id="lg-err"></div><button class="btn gold" type="submit">دخول</button><p class="muted small" style="margin:0">نسيت كلمة المرور؟ اطلب من المدير العام تعيين كلمة جديدة لك.</p></form></div>';
 }
 function renderSetup() {
-  return '<div class="center"><form class="panel login" data-form="setup">' + brandBlock() + '<h2>الإعداد الأول</h2><p class="muted" style="margin:0">أنشئ حساب المدير العام. بعده تضيف الموظفين والوكلاء من قسم «الفريق».</p>' +
+  return '<div class="center"><form class="panel login" data-form="setup">' + archBlock() + '<h2>الإعداد الأول</h2><p class="muted" style="margin:0">أنشئ حساب المدير العام. بعده تضيف الموظفين والوكلاء من قسم «الفريق».</p>' +
     '<div class="field"><label for="su-l">اسمك كما يظهر للفريق</label><input id="su-l" required maxlength="60"></div>' +
     '<div class="field"><label for="su-u">اسم المستخدم (إنجليزي)</label><input id="su-u" dir="ltr" autocomplete="username" required></div>' +
     '<div class="field"><label for="su-p">كلمة المرور (8 أحرف على الأقل)</label><input id="su-p" type="password" autocomplete="new-password" required minlength="8"></div>' +

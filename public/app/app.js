@@ -35,6 +35,27 @@ function pub() { return (S.st && S.st.public) || S.pub || { rates: [], commRules
 function toast(msg, bad) { var el = document.getElementById('toast'); el.innerHTML = '<div class="toast' + (bad ? ' bad' : '') + '" role="status">' + esc(msg) + '</div>'; clearTimeout(toast.t); toast.t = setTimeout(function () { el.innerHTML = ''; }, 3800); }
 function val(id) { var e = document.getElementById(id); return e ? e.value.trim() : ''; }
 function phoneOf(prefix) { var c = val(prefix + '-cc'), n = val(prefix + '-n').replace(/[^\d٠-٩]/g, '').replace(/^0+/, ''); return n ? c + n : ''; }
+/* القمرية: نافذة صنعاء نصف الدائرية بزجاجها الملوّن وإطارها الجصّي */
+var ARCH = null;
+function archSvg() {
+  if (ARCH) return ARCH;
+  var cx = 150, cy = 152, C = ['#B8323A', '#E2A23B', '#2F8F64', '#2F6FB5', '#E2A23B', '#2F8F64', '#B8323A', '#2F6FB5', '#E2A23B'];
+  function pt(r, a) { var t = a * Math.PI / 180; return (cx + r * Math.cos(t)).toFixed(1) + ' ' + (cy + r * Math.sin(t)).toFixed(1); }
+  function ring(r1, r2, n, off) {
+    var out = '';
+    for (var i = 0; i < n; i++) {
+      var a1 = 180 + i * 180 / n, a2 = 180 + (i + 1) * 180 / n;
+      out += '<path class="pane" d="M' + pt(r1, a1) + ' L' + pt(r2, a1) + ' A' + r2 + ' ' + r2 + ' 0 0 1 ' + pt(r2, a2) + ' L' + pt(r1, a2) + ' A' + r1 + ' ' + r1 + ' 0 0 0 ' + pt(r1, a1) + ' Z" fill="' + C[(i + off) % C.length] + '" opacity=".92"/>';
+    }
+    return out;
+  }
+  ARCH = '<svg class="glass" viewBox="0 0 300 152" aria-hidden="true"><g stroke="#F3EEE3" stroke-width="3.2" stroke-linejoin="round">' + ring(96, 140, 9, 0) + ring(50, 96, 5, 3) +
+    '<path d="M' + pt(50, 180) + ' A50 50 0 0 1 ' + pt(50, 360) + ' Z" fill="#F3EEE3"/></g>' +
+    '<g stroke="#C9A24A" stroke-width="1.6" fill="none">' + [0, 1, 2, 3, 4, 5, 6].map(function (i) { var a = 180 + (i + 0.5) * 180 / 7; return '<path d="M' + pt(10, a) + ' L' + pt(42, a) + '"/>'; }).join('') + '</g>' +
+    '<circle cx="150" cy="152" r="9" fill="#C9A24A"/></svg>';
+  return ARCH;
+}
+function archBlock(small) { return '<div class="arch' + (small ? ' small' : '') + '">' + archSvg() + '<img src="/app/logo-mark.png" alt="' + esc(t('brand')) + '"></div>'; }
 function icon(n) { return '<svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-' + n + '"/></svg>'; }
 
 /* ---------- الخادم ---------- */
@@ -127,7 +148,7 @@ var VIEWS = {};
 /* ---------- الترحيب ---------- */
 VIEWS.welcome = function () {
   return '<div class="welcome">' + topSwitches() +
-    '<div class="hero"><img src="/app/logo.png" alt="' + esc(t('brand')) + '"></div>' +
+    archBlock() +
     '<h1 class="big">' + esc(t('w.title')) + '</h1><p class="muted">' + esc(t('w.sub')) + '</p>' +
     '<ul class="feat"><li>' + icon('doc') + esc(t('w.f1')) + '</li><li>' + icon('swap') + esc(t('w.f2')) + '</li><li>' + icon('search') + esc(t('w.f3')) + '</li></ul>' +
     '<div class="publinks"><button class="chipbtn" data-go="rates">' + icon('chart') + esc(t('nav.rates')) + '</button><button class="chipbtn" data-go="inquiry">' + icon('search') + esc(t('inq.title')) + '</button><button class="chipbtn" data-go="branches">' + icon('pin') + esc(t('branches')) + '</button></div>' +
@@ -145,7 +166,7 @@ function phoneField(prefix, label, value) {
   return '<div class="field"><label for="' + prefix + '-n">' + esc(label) + '</label><div class="phone" dir="ltr"><select id="' + prefix + '-cc" aria-label="' + esc(t('country_code')) + '">' + CODES.map(function (c) { return '<option value="' + c[0] + '"' + (c[0] === cc ? ' selected' : '') + '>' + c[0] + '</option>'; }).join('') + '</select><input id="' + prefix + '-n" type="tel" inputmode="tel" autocomplete="tel-national" placeholder="7XX XXX XXX" value="' + esc(n) + '"></div></div>';
 }
 VIEWS.login = function () {
-  return header(t('login'), 'welcome') + '<p class="muted">' + esc(t('login.sub')) + '</p><form data-form="login" class="stack">' + phoneField('lg', t('phone'), S.form.phone) +
+  return header(t('login'), 'welcome') + archBlock(true) + '<p class="muted center">' + esc(t('login.sub')) + '</p><form data-form="login" class="stack">' + phoneField('lg', t('phone'), S.form.phone) +
     '<div class="field"><label for="lg-p">' + esc(t('password')) + '</label><input id="lg-p" type="password" autocomplete="current-password"></div>' +
     '<button type="button" class="link" data-go="forgot">' + esc(t('forgot')) + '</button><div id="err"></div><button class="btn gold block" type="submit">' + esc(t('enter')) + '</button>' +
     (S.device && S.device.pin ? '<button type="button" class="btn ghost block" data-go="pin">' + icon('lock') + esc(t('pin_login')) + '</button>' : '') + '</form>' +
@@ -153,7 +174,7 @@ VIEWS.login = function () {
 };
 VIEWS.pin = function () {
   var v = S.form.pin || '';
-  return '<div class="pinscreen">' + '<img src="/app/logo.png" alt="" class="pinlogo"><h1>' + esc(t('pin_hello', { name: (S.device && S.device.name) || '' })) + '</h1><p class="muted">' + esc(t('pin_enter')) + '</p>' +
+  return '<div class="pinscreen">' + archBlock(true) + '<h1>' + esc(t('pin_hello', { name: (S.device && S.device.name) || '' })) + '</h1><p class="muted">' + esc(t('pin_enter')) + '</p>' +
     '<div class="pindots" aria-label="' + esc(t('pin')) + '">' + [0, 1, 2, 3].map(function (i) { return '<i class="' + (i < v.length ? 'on' : '') + '"></i>'; }).join('') + '</div><div id="err"></div>' +
     '<div class="keypad" dir="ltr">' + ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', '⌫'].map(function (k) { return k ? '<button data-key="' + k + '" aria-label="' + (k === '⌫' ? esc(t('delete')) : k) + '">' + k + '</button>' : '<span></span>'; }).join('') + '</div>' +
     '<button class="link" data-act="pinToPassword">' + esc(t('use_password')) + '</button></div>';
@@ -201,16 +222,23 @@ VIEWS.kyc = function (inReg) {
 /* ---------- الرئيسية ---------- */
 VIEWS.home = function () {
   var st = S.st, m = me(), unread = st.notes.filter(function (n) { return !n.read; }).length;
-  var h = '<header class="homehd"><img src="/app/logo.png" alt="" class="mini"><div class="grow"><span class="muted small">' + esc(t('hello')) + '</span><b>' + esc(m.name) + '</b></div>' +
+  var h = '<header class="homehd"><span class="mini"><img src="/app/logo-mark.png" alt=""></span><div class="grow"><span class="muted small">' + esc(t('hello')) + '</span><b>' + esc(m.name) + '</b></div>' +
     '<button class="iconbtn" data-go="notes" aria-label="' + esc(t('notes')) + '">' + icon('bell') + (unread ? '<i class="badge">' + unread + '</i>' : '') + '</button><button class="iconbtn" data-go="profile" aria-label="' + esc(t('profile')) + '">' + icon('user') + '</button></header>';
   if (!m.approved) {
     var k = st.kyc.status;
     h += '<div class="banner"><b>' + esc(k === 'submitted' ? t('kyc.waiting') : t('pending_title')) + '</b><span>' + esc(k === 'submitted' ? t('kyc.waiting_sub') : k === 'rejected' ? t('kyc.rejected', { reason: st.kyc.reason || '' }) : t('pending_sub')) + '</span>' +
       (k !== 'submitted' ? '<button class="btn gold sm" data-go="kyc">' + esc(t('kyc.complete')) + '</button>' : '') + '</div>';
   }
-  if (st.balances) {
+  if (st.balances && Object.keys(st.balances).length) {
     var cs = Object.keys(st.balances);
-    h += '<h2 class="sec">' + esc(t('my_balances')) + '</h2><div class="bal">' + (cs.length ? cs.map(function (c) { var b = st.balances[c]; return '<button class="balcard" data-stmt="' + c + '"><span>' + esc(curName(c)) + '</span><b class="num" dir="ltr">' + esc(KG.fmtMoney(b.avail, c)) + '</b><small>' + c + (b.held ? ' · ' + esc(t('held')) + ' ' + esc(KG.fmtMoney(b.held, c)) : '') + '</small></button>'; }).join('') : '<div class="empty">' + esc(t('no_balances')) + '</div>') + '</div>';
+    h += '<div class="notes" id="notes" aria-label="' + esc(t('my_balances')) + '">' + cs.map(function (c) {
+      var b = st.balances[c];
+      return '<button class="note-card' + (cs.length === 1 ? ' single' : '') + '" data-stmt="' + c + '" data-cur="' + c + '"><span class="lbl2">' + esc(t('available_in', { cur: curName(c) })) + '</span>' +
+        '<span class="amt num" dir="ltr">' + esc(KG.fmtMoney(b.avail, c)) + '<small>' + c + '</small></span><span class="sub">' + (b.held ? '<span>' + esc(t('held')) + ' <span class="num" dir="ltr">' + esc(KG.fmtMoney(b.held, c)) + '</span></span>' : '<span>' + esc(t('statement')) + '</span>') + '</span><span class="seal" aria-hidden="true">KG</span></button>';
+    }).join('') + '</div>' + (cs.length > 1 ? '<div class="dots" aria-hidden="true">' + cs.map(function (c, i) { return '<i class="' + (i ? '' : 'on') + '"></i>'; }).join('') + '</div>' : '');
+  } else {
+    var ru = pub().rates.find(function (r) { return r.currency === 'USD' && r.branch === '*'; });
+    if (ru) h += '<button class="note-card single ratecard" data-go="rates" data-cur="USD"><span class="lbl2">' + esc(t('today_rate', { cur: curName('USD') })) + '</span><div class="two"><div><span class="lbl2">' + esc(t('buy')) + '</span><div class="r num">' + ru.buy + '</div></div><div><span class="lbl2">' + esc(t('sell')) + '</span><div class="r num">' + ru.sell + '</div></div></div><span class="sub">' + esc(t('rates.updated', { at: fmtDate(ru.updatedAt) })) + '</span><span class="seal" aria-hidden="true">YER</span></button>';
   }
   var acts = [['transfer', 'swap', t('nav.transfer')], ['withdraw', 'download', t('withdraw')]];
   if (st.balances) acts.push(['exchange', 'exchange', t('exchange')]);
@@ -227,13 +255,14 @@ function activityList(n) {
   var st = S.st, items = [];
   st.requests.forEach(function (r) { items.push({ at: r.createdAt, html: reqRow(r) }); });
   st.transfers.filter(function (x) { return x.direction === 'in'; }).forEach(function (x) { items.push({ at: x.createdAt, html: trRow(x) }); });
-  if (st.movements) st.movements.filter(function (mv) { return !/حوالة صادرة|مصارفة/.test(mv.memo); }).forEach(function (mv) { items.push({ at: mv.at, html: '<div class="op"><div class="grow"><b>' + esc(mv.amount > 0 ? t('mv.in') : t('mv.out')) + '</b><small>' + fmtDate(mv.at) + '</small></div><div class="end"><b class="' + (mv.amount > 0 ? 'pos' : '') + '">' + money(mv.amount, mv.currency, true) + '</b></div></div>' }); });
+  if (st.movements) st.movements.filter(function (mv) { return !/حوالة صادرة|مصارفة/.test(mv.memo); }).forEach(function (mv) { items.push({ at: mv.at, html: '<div class="op">' + glyph(mv.amount > 0 ? 'download' : 'swap', mv.amount > 0 ? 'in' : 'out') + '<div class="grow"><b>' + esc(mv.amount > 0 ? t('mv.in') : t('mv.out')) + '</b><small><span>' + fmtDate(mv.at) + '</span></small></div><div class="end"><b class="' + (mv.amount > 0 ? 'pos' : '') + '">' + money(mv.amount, mv.currency, true) + '</b></div></div>' }); });
   items.sort(function (a, b) { return a.at < b.at ? 1 : -1; });
   items = items.slice(0, n || 100);
   return items.length ? '<div class="ops">' + items.map(function (i) { return i.html; }).join('') + '</div>' : '<div class="empty">' + esc(t('no_ops')) + '</div>';
 }
 var RS = { new: 'blue', awaiting_payment: 'gold', claimed: 'warn', in_progress: 'warn', waiting_customer: 'gold', awaiting_approval: 'purple', ready: 'blue', done: 'ok', rejected: 'bad', cancelled: 'mute', expired: 'mute' };
 var TS = { ready: 'blue', processing: 'warn', on_hold: 'purple', paid: 'ok', cancelled: 'mute' };
+function glyph(n, cls) { return '<span class="glyph ' + (cls || '') + '">' + icon(n) + '</span>'; }
 function pill(cls, txt) { return '<span class="pill ' + cls + '">' + esc(txt) + '</span>'; }
 function reqTitle(r) {
   if (r.kind === 'transfer') return t('kind.transfer') + ' · ' + ctry(r.country) + (r.benName ? ' · ' + r.benName : '');
@@ -244,10 +273,11 @@ function reqTitle(r) {
 function reqRow(r) {
   var amt = r.amount != null ? (r.kind === 'withdraw' ? money(r.amount, r.currency, true) : money(-(r.amount + (r.fee || 0)), r.currency)) : '';
   if (r.kind === 'exchange' && r.out != null) amt = money(r.out, r.to, true);
-  return '<button class="op" data-req="' + r.id + '"><div class="grow"><b>' + esc(reqTitle(r)) + '</b><small>' + fmtDate(r.createdAt) + ' · #' + r.no + '</small></div><div class="end">' + (amt ? '<b>' + amt + '</b>' : '') + pill(RS[r.status] || 'mute', t('rs.' + r.status)) + '</div></button>';
+  var gl = { transfer: ['swap', 'out'], withdraw: ['download', 'in'], exchange: ['exchange', ''], register: ['user', ''], profile: ['user', ''] }[r.kind] || ['doc', ''];
+  return '<button class="op" data-req="' + r.id + '">' + glyph(gl[0], gl[1]) + '<div class="grow"><b>' + esc(reqTitle(r)) + '</b><small><span>' + fmtDate(r.createdAt) + '</span><span>#' + r.no + '</span></small></div><div class="end">' + (amt ? '<b>' + amt + '</b>' : '') + pill(RS[r.status] || 'mute', t('rs.' + r.status)) + '</div></button>';
 }
 function trRow(x) {
-  return '<button class="op" data-tr="' + x.id + '"><div class="grow"><b>' + esc((x.direction === 'in' ? t('tr.in') : t('tr.out')) + ' · ' + (x.direction === 'in' ? x.senderName || '' : ctry(x.country))) + '</b><small>' + fmtDate(x.createdAt) + ' · <span dir="ltr">' + esc(x.no) + '</span></small></div><div class="end"><b class="' + (x.direction === 'in' ? 'pos' : '') + '">' + money(x.direction === 'in' ? x.amount : -x.amount, x.currency, x.direction === 'in') + '</b>' + pill(TS[x.status] || 'mute', t('ts.' + x.status)) + '</div></button>';
+  return '<button class="op" data-tr="' + x.id + '">' + glyph(x.direction === 'in' ? 'download' : 'swap', x.direction === 'in' ? 'in' : 'out') + '<div class="grow"><b>' + esc(x.direction === 'in' ? (x.senderName || t('tr.in')) : ctry(x.country)) + '</b><small><span>' + esc(x.direction === 'in' ? t('tr.in') : t('tr.out')) + '</span><span>' + fmtDate(x.createdAt) + '</span><span dir="ltr">' + esc(x.no) + '</span></small></div><div class="end"><b class="' + (x.direction === 'in' ? 'pos' : '') + '">' + money(x.direction === 'in' ? x.amount : -x.amount, x.currency, x.direction === 'in') + '</b>' + pill(TS[x.status] || 'mute', t('ts.' + x.status)) + '</div></button>';
 }
 
 /* ---------- الحساب: كشف الحساب أو الطلبات ---------- */
@@ -739,6 +769,11 @@ function afterRender(v) {
     if (ch && ch.messages.some(function (x) { return x.sender !== 'c' && !x.readAt; }) && !afterRender.reading) { afterRender.reading = true; api('/app/api/action', { type: 'chatRead', payload: { chatId: ch.id } }).finally(function () { afterRender.reading = false; }); }
   }
   var ib = document.getElementById('installBtn'); if (ib && deferredInstall) ib.hidden = false;
+  var nt = document.getElementById('notes');
+  if (nt) nt.addEventListener('scroll', function () {
+    var cards = nt.children, w = cards[0] ? cards[0].offsetWidth + 12 : 1, i = Math.round(Math.abs(nt.scrollLeft) / w);
+    var ds = document.querySelectorAll('.dots i'); ds.forEach(function (d, k) { d.classList.toggle('on', k === i); });
+  }, { passive: true });
 }
 
 /* ---------- التثبيت على الشاشة الرئيسية ---------- */
