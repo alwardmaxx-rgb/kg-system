@@ -1,16 +1,8 @@
-# غيّر السطر التالي إلى نطاقك، مثل: system.khaldonexchange.com
-system.example.com {
+# النطاقات تأتي من ملف .env (SITE_ADDRESS) ويكتبها سكربت deploy.sh
+# مثال: system.khaldonexchange.com, app.khaldonexchange.com
+{$SITE_ADDRESS} {
 	encode gzip
 	reverse_proxy app:3000 {
 		flush_interval -1
 	}
 }
-
-# اختياري: نطاق خاص لتطبيق العملاء، مثل app.khaldonexchange.com
-# أزل علامة # من الأسطر التالية، وضع النطاق نفسه في CUSTOMER_HOST داخل docker-compose.https.yml
-# app.example.com {
-# 	encode gzip
-# 	reverse_proxy app:3000 {
-# 		flush_interval -1
-# 	}
-# }
