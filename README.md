@@ -261,7 +261,7 @@ cd kg-system && nano .env && sh deploy.sh
 - **نسخة فورية:**
 
 ```bash
-docker compose exec app node -e "require('./server.js').backup()"
+docker compose exec app node -e "require('./server.js').backup(); process.exit(0)"
 ```
 
 - **حماية إضافية:** انسخ مجلد `data/backups` أسبوعياً إلى جهاز آخر أو تخزين سحابي. لو تعطل الخادم بالكامل، هذه النسخة هي بياناتك.
