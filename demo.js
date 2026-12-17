@@ -10,7 +10,8 @@ let DEMO_DIR = path.join(__dirname, 'demo-data');
 try { fs.rmSync(DEMO_DIR, { recursive: true, force: true }); fs.mkdirSync(DEMO_DIR, { recursive: true }); }
 catch (e) { DEMO_DIR = path.join(require('os').tmpdir(), 'kg-demo'); fs.rmSync(DEMO_DIR, { recursive: true, force: true }); }
 process.env.DATA_DIR = DEMO_DIR;
-process.env.OTP_DEV = '1';
+// إن ضُبط واتساب (WA_TOKEN و WA_PHONE_ID) تُرسل الرموز فعلاً حتى في النسخة التجريبية، وإلا تظهر في الشاشة
+if (!(process.env.WA_TOKEN && process.env.WA_PHONE_ID)) process.env.OTP_DEV = '1';
 const { server, db } = require('./server.js');
 const crypto=require('crypto');
 const B='http://127.0.0.1:'+PORT;
