@@ -132,26 +132,45 @@ module.exports = function createCustomerApp(ctx) {
     return { meta: f, data: Buffer.concat([d.update(fs.readFileSync(path.join(FILE_DIR, f.id))), d.final()]) };
   }
 
-  /* ---------- الرسائل النصية (رمز التحقق فقط) ---------- */
-  async function sendSms(to, text) {
-    const url = process.env.SMS_WEBHOOK_URL;
-    if (!url) { console.log('[SMS]', to, text); return; }
+  /* ---------- رمز التحقق عبر واتساب (WhatsApp Cloud API من Meta) ---------- */
+  // WA_TOKEN: رمز وصول دائم (System User) — WA_PHONE_ID: معرّف رقم الهاتف في Meta
+  // WA_TEMPLATE: اسم نموذج المصادقة المعتمد (افتراضياً otp_code) — WA_LANG: لغته (افتراضياً ar)
+  // WA_BUTTON=0 إن كان النموذج بلا زر «نسخ الرمز» — WA_API_VERSION: إصدار Graph API
+  const WA = {
+    token: process.env.WA_TOKEN, phoneId: process.env.WA_PHONE_ID,
+    template: process.env.WA_TEMPLATE || 'otp_code', lang: process.env.WA_LANG || 'ar',
+    button: process.env.WA_BUTTON !== '0', ver: process.env.WA_API_VERSION || 'v23.0'
+  };
+  const waReady = () => !!(WA.token && WA.phoneId);
+  async function sendWhatsAppOtp(to, code) {
+    if (!waReady()) { console.log('[WhatsApp غير مضبوط] رمز', to, code); return true; }
+    const components = [{ type: 'body', parameters: [{ type: 'text', text: code }] }];
+    if (WA.button) components.push({ type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: code }] });
     try {
-      await fetch(url, { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, process.env.SMS_WEBHOOK_TOKEN ? { Authorization: 'Bearer ' + process.env.SMS_WEBHOOK_TOKEN } : {}),
-        body: JSON.stringify({ to, text }) });
-    } catch (e) { console.error('SMS failed', e.message); }
+      const r = await fetch('https://graph.facebook.com/' + WA.ver + '/' + encodeURIComponent(WA.phoneId) + '/messages', {
+        method: 'POST', signal: AbortSignal.timeout(15000),
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + WA.token },
+        body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: String(to).replace(/\D/g, ''),
+          type: 'template', template: { name: WA.template, language: { code: WA.lang }, components } })
+      });
+      if (r.ok) return true;
+      const e = await r.json().catch(() => ({}));
+      console.error('WhatsApp OTP failed', r.status, e.error ? (e.error.code + ' ' + e.error.message) : '');
+      return false;
+    } catch (e) { console.error('WhatsApp OTP failed', e.message); return false; }
   }
   const OTP_DEV = process.env.OTP_DEV === '1';
-  function issueOtp(phone, purpose, data, ip) {
+  async function issueOtp(phone, purpose, data, ip) {
     const since = Date.now() - 15 * 60000;
     const recent = Number(P('SELECT COUNT(*) AS n FROM otps WHERE phone = ? AND created > ?').get(phone, since).n);
     const ipRecent = Number(P('SELECT COUNT(*) AS n FROM otps WHERE ip = ? AND created > ?').get(ip || '', Date.now() - 3600000).n);
     if (recent >= 3 || ipRecent >= 10) fail('otp_too_many', 429);
     const code = String(crypto.randomInt(100000, 1000000));
     P('UPDATE otps SET used = 1 WHERE phone = ? AND purpose = ? AND used = 0').run(phone, purpose);
-    P('INSERT INTO otps (phone, purpose, code, data, expires, created, ip) VALUES (?, ?, ?, ?, ?, ?, ?)').run(phone, purpose, sha(code + phone), data ? JSON.stringify(data) : null, Date.now() + 5 * 60000, Date.now(), ip || '');
-    sendSms(phone, 'KG: ' + code);
-    return OTP_DEV ? { devCode: code } : {};
+    const id = P('INSERT INTO otps (phone, purpose, code, data, expires, created, ip) VALUES (?, ?, ?, ?, ?, ?, ?)').run(phone, purpose, sha(code + phone), data ? JSON.stringify(data) : null, Date.now() + 5 * 60000, Date.now(), ip || '').lastInsertRowid;
+    if (OTP_DEV) return { devCode: code };
+    if (!(await sendWhatsAppOtp(phone, code))) { P('UPDATE otps SET used = 1 WHERE id = ?').run(id); fail('otp_send_failed', 502); }
+    return {};
   }
   function checkOtp(phone, purpose, code) {
     const o = P('SELECT * FROM otps WHERE phone = ? AND purpose = ? AND used = 0 ORDER BY id DESC LIMIT 1').get(phone, purpose);
@@ -691,7 +710,7 @@ module.exports = function createCustomerApp(ctx) {
       const ex = q.customerByPhone.get(phone);
       if (ex && q.auth.get(ex.id)) fail('phone_registered');
       const branch = CASH_BRANCHES.includes(body.branch) ? body.branch : CASH_BRANCHES[0];
-      const r = issueOtp(phone, 'register', { name, pass: hashPass(pass), branch }, ip);
+      const r = await issueOtp(phone, 'register', { name, pass: hashPass(pass), branch }, ip);
       return h.send(res, 200, Object.assign({ ok: true }, r));
     }
     if (p === '/app/api/register/verify') {
@@ -756,7 +775,7 @@ module.exports = function createCustomerApp(ctx) {
       const phone = F.phoneNorm(body.phone);
       const c = q.customerByPhone.get(phone);
       if (!c || !q.auth.get(c.id)) return h.send(res, 200, { ok: true }); // لا نكشف هل الرقم مسجّل
-      return h.send(res, 200, Object.assign({ ok: true }, issueOtp(phone, 'reset', null, ip)));
+      return h.send(res, 200, Object.assign({ ok: true }, await issueOtp(phone, 'reset', null, ip)));
     }
     if (p === '/app/api/forgot/reset') {
       const phone = F.phoneNorm(body.phone);

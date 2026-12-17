@@ -16,8 +16,11 @@ services:
       # نطاق تطبيق العملاء (اختياري)، مثل app.khaldonexchange.com
       # - CUSTOMER_HOST=app.example.com
       # مزوّد الرسائل النصية لرموز التحقق (انظر README)
-      # - SMS_WEBHOOK_URL=https://...
-      # - SMS_WEBHOOK_TOKEN=...
+      # واتساب لرموز التحقق (انظر README):
+      # - WA_TOKEN=...
+      # - WA_PHONE_ID=...
+      # - WA_TEMPLATE=otp_code
+      # - WA_LANG=ar
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
