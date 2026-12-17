@@ -159,8 +159,30 @@ module.exports = function createCustomerApp(ctx) {
       return false;
     } catch (e) { console.error('WhatsApp OTP failed', e.message); return false; }
   }
+  /* ---------- الرسالة النصية: احتياط لمن ليس على رقمه واتساب ---------- */
+  // SMS_WEBHOOK_URL يستقبل POST بصيغة {"to": "+967…", "text": "…"} — SMS_WEBHOOK_TOKEN اختياري (Bearer)
+  const smsReady = () => !!process.env.SMS_WEBHOOK_URL;
+  async function sendSms(to, text) {
+    if (!smsReady()) { console.log('[SMS غير مضبوط]', to, text); return false; }
+    try {
+      const r = await fetch(process.env.SMS_WEBHOOK_URL, { method: 'POST', signal: AbortSignal.timeout(15000),
+        headers: Object.assign({ 'Content-Type': 'application/json' }, process.env.SMS_WEBHOOK_TOKEN ? { Authorization: 'Bearer ' + process.env.SMS_WEBHOOK_TOKEN } : {}),
+        body: JSON.stringify({ to, text }) });
+      if (!r.ok) console.error('SMS failed', r.status);
+      return r.ok;
+    } catch (e) { console.error('SMS failed', e.message); return false; }
+  }
+  // واتساب أولاً؛ وإن فشل أو طلب العميل الرسالة النصية صراحةً، نرسل SMS
+  async function deliverOtp(phone, code, want) {
+    if (want !== 'sms') {
+      if (await sendWhatsAppOtp(phone, code)) return 'whatsapp';
+      if (!smsReady()) return null;
+    }
+    if (await sendSms(phone, 'KG: ' + code + ' رمز التحقق، صالح 5 دقائق. لا تشاركه مع أحد.')) return 'sms';
+    return want === 'sms' && !smsReady() ? 'none' : null;
+  }
   const OTP_DEV = process.env.OTP_DEV === '1';
-  async function issueOtp(phone, purpose, data, ip) {
+  async function issueOtp(phone, purpose, data, ip, want) {
     const since = Date.now() - 15 * 60000;
     const recent = Number(P('SELECT COUNT(*) AS n FROM otps WHERE phone = ? AND created > ?').get(phone, since).n);
     const ipRecent = Number(P('SELECT COUNT(*) AS n FROM otps WHERE ip = ? AND created > ?').get(ip || '', Date.now() - 3600000).n);
@@ -168,9 +190,10 @@ module.exports = function createCustomerApp(ctx) {
     const code = String(crypto.randomInt(100000, 1000000));
     P('UPDATE otps SET used = 1 WHERE phone = ? AND purpose = ? AND used = 0').run(phone, purpose);
     const id = P('INSERT INTO otps (phone, purpose, code, data, expires, created, ip) VALUES (?, ?, ?, ?, ?, ?, ?)').run(phone, purpose, sha(code + phone), data ? JSON.stringify(data) : null, Date.now() + 5 * 60000, Date.now(), ip || '').lastInsertRowid;
-    if (OTP_DEV) return { devCode: code };
-    if (!(await sendWhatsAppOtp(phone, code))) { P('UPDATE otps SET used = 1 WHERE id = ?').run(id); fail('otp_send_failed', 502); }
-    return {};
+    if (OTP_DEV) return { devCode: code, channel: want === 'sms' ? 'sms' : 'whatsapp' };
+    const channel = await deliverOtp(phone, code, want === 'sms' ? 'sms' : 'whatsapp');
+    if (!channel || channel === 'none') { P('UPDATE otps SET used = 1 WHERE id = ?').run(id); fail(channel === 'none' ? 'sms_unavailable' : 'otp_send_failed', 502); }
+    return { channel };
   }
   function checkOtp(phone, purpose, code) {
     const o = P('SELECT * FROM otps WHERE phone = ? AND purpose = ? AND used = 0 ORDER BY id DESC LIMIT 1').get(phone, purpose);
@@ -710,7 +733,7 @@ module.exports = function createCustomerApp(ctx) {
       const ex = q.customerByPhone.get(phone);
       if (ex && q.auth.get(ex.id)) fail('phone_registered');
       const branch = CASH_BRANCHES.includes(body.branch) ? body.branch : CASH_BRANCHES[0];
-      const r = await issueOtp(phone, 'register', { name, pass: hashPass(pass), branch }, ip);
+      const r = await issueOtp(phone, 'register', { name, pass: hashPass(pass), branch }, ip, body.channel);
       return h.send(res, 200, Object.assign({ ok: true }, r));
     }
     if (p === '/app/api/register/verify') {
@@ -774,8 +797,8 @@ module.exports = function createCustomerApp(ctx) {
     if (p === '/app/api/forgot/start') {
       const phone = F.phoneNorm(body.phone);
       const c = q.customerByPhone.get(phone);
-      if (!c || !q.auth.get(c.id)) return h.send(res, 200, { ok: true }); // لا نكشف هل الرقم مسجّل
-      return h.send(res, 200, Object.assign({ ok: true }, await issueOtp(phone, 'reset', null, ip)));
+      if (!c || !q.auth.get(c.id)) return h.send(res, 200, { ok: true, channel: body.channel === 'sms' ? 'sms' : 'whatsapp' }); // لا نكشف هل الرقم مسجّل
+      return h.send(res, 200, Object.assign({ ok: true }, await issueOtp(phone, 'reset', null, ip, body.channel)));
     }
     if (p === '/app/api/forgot/reset') {
       const phone = F.phoneNorm(body.phone);

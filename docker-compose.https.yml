@@ -21,6 +21,9 @@ services:
       # - WA_PHONE_ID=...
       # - WA_TEMPLATE=otp_code
       # - WA_LANG=ar
+      # الرسالة النصية الاحتياطية:
+      # - SMS_WEBHOOK_URL=https://...
+      # - SMS_WEBHOOK_TOKEN=...
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped

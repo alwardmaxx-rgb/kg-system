@@ -185,10 +185,16 @@ VIEWS.pin = function () {
 VIEWS.forgot = function () {
   var f = S.form;
   if (!f.sent) return header(t('forgot'), 'login') + '<form data-form="forgot1" class="stack">' + phoneField('fg', t('phone')) + '<div id="err"></div><button class="btn gold block" type="submit">' + esc(t('send_code')) + '</button></form>';
-  return header(t('forgot'), 'login') + '<p class="muted">' + esc(t('code_sent_to', { phone: f.phone })) + '</p>' + (f.devCode ? devCodeNote(f.devCode) : '') + '<form data-form="forgot2" class="stack">' +
+  return header(t('forgot'), 'login') + '<p class="muted">' + esc(t(f.channel === 'sms' ? 'code_sent_sms' : 'code_sent_to', { phone: f.phone })) + '</p>' + (f.devCode ? devCodeNote(f.devCode) : '') + '<form data-form="forgot2" class="stack">' +
     '<div class="field"><label for="fg-c">' + esc(t('otp')) + '</label><input id="fg-c" inputmode="numeric" maxlength="6" autocomplete="one-time-code" class="otp" dir="ltr"></div>' +
-    '<div class="field"><label for="fg-p">' + esc(t('new_password')) + '</label><input id="fg-p" type="password" autocomplete="new-password"><div class="hint">' + esc(t('pass_rule')) + '</div></div><div id="err"></div><button class="btn gold block" type="submit">' + esc(t('save')) + '</button></form>';
+    '<div class="field"><label for="fg-p">' + esc(t('new_password')) + '</label><input id="fg-p" type="password" autocomplete="new-password"><div class="hint">' + esc(t('pass_rule')) + '</div></div><div id="err"></div><button class="btn gold block" type="submit">' + esc(t('save')) + '</button>' + smsLink(f, 'forgotSms') + '</form>';
 };
+function smsLink(o, act) { return o.channel === 'sms' ? '' : '<button type="button" class="link" style="text-align:start" data-act="' + act + '">' + esc(t('no_whatsapp')) + '</button>'; }
+async function regSend(el, channel) {
+  el.disabled = true;
+  try { var r = await api('/app/api/register/start', { name: S.reg.name, phone: S.reg.phone, password: S.reg.password, branch: S.reg.branch, terms: true, channel: channel }); S.reg.devCode = r.devCode; S.reg.channel = r.channel; toast(t(r.channel === 'sms' ? 'code_sent_sms_short' : 'code_resent')); render(); }
+  catch (e) { showErr(e); el.disabled = false; }
+}
 function devCodeNote(c) { return '<div class="note">' + esc(t('dev_code')) + ' <b dir="ltr">' + esc(c) + '</b></div>'; }
 
 /* ---------- إنشاء الحساب ---------- */
@@ -201,9 +207,9 @@ VIEWS.register = function () {
     '<div class="field"><label for="rg-b">' + esc(t('nearest_branch')) + '</label><select id="rg-b">' + BR.map(function (b) { return '<option value="' + b + '"' + (r.branch === b ? ' selected' : '') + '>' + esc(br(b)) + '</option>'; }).join('') + '</select></div>' +
     '<label class="check"><input type="checkbox" id="rg-t"' + (r.terms ? ' checked' : '') + '> <span>' + esc(t('agree')) + ' <button type="button" class="link" data-act="terms">' + esc(t('terms')) + '</button></span></label>' +
     '<div id="err"></div><button class="btn gold block" type="submit">' + esc(t('reg.next')) + '</button></form><p class="center muted">' + esc(t('have_account')) + ' <button class="link" data-act="toLogin">' + esc(t('login')) + '</button></p>';
-  if (st === 2) return header(t('create_account'), 'welcome') + steps + '<p class="muted">' + esc(t('code_sent_to', { phone: r.phone })) + '</p>' + (r.devCode ? devCodeNote(r.devCode) : '') +
+  if (st === 2) return header(t('create_account'), 'welcome') + steps + '<p class="muted">' + esc(t(r.channel === 'sms' ? 'code_sent_sms' : 'code_sent_to', { phone: r.phone })) + '</p>' + (r.devCode ? devCodeNote(r.devCode) : '') +
     '<form data-form="reg2" class="stack"><div class="field"><label for="rg-c">' + esc(t('otp')) + '</label><input id="rg-c" inputmode="numeric" maxlength="6" autocomplete="one-time-code" class="otp" dir="ltr"></div><div id="err"></div>' +
-    '<button class="btn gold block" type="submit">' + esc(t('verify')) + '</button><button type="button" class="link" data-act="regResend" id="resend">' + esc(t('resend')) + '</button><button type="button" class="link" data-act="regBack">' + esc(t('change_number')) + '</button></form>';
+    '<button class="btn gold block" type="submit">' + esc(t('verify')) + '</button><button type="button" class="link" data-act="regResend" id="resend">' + esc(t('resend')) + '</button>' + smsLink(r, 'regSms') + '<button type="button" class="link" data-act="regBack">' + esc(t('change_number')) + '</button></form>';
   return VIEWS.kyc(true);
 };
 VIEWS.kyc = function (inReg) {
@@ -575,9 +581,11 @@ var A = {
   close: closeModal,
   scrim: function (el, ev) { if (ev.target === el) closeModal(); },
   regBack: function () { S.reg.step = 1; render(); },
-  regResend: async function (el) {
+  regResend: function (el) { return regSend(el, S.reg.channel === 'sms' ? 'sms' : ''); },
+  regSms: function (el) { return regSend(el, 'sms'); },
+  forgotSms: async function (el) {
     el.disabled = true;
-    try { var r = await api('/app/api/register/start', { name: S.reg.name, phone: S.reg.phone, password: S.reg.password, branch: S.reg.branch, terms: true }); S.reg.devCode = r.devCode; toast(t('code_resent')); render(); }
+    try { var y = await api('/app/api/forgot/start', { phone: S.form.phone, channel: 'sms' }); S.form.devCode = y.devCode; S.form.channel = 'sms'; toast(t('code_sent_sms_short')); render(); }
     catch (e) { showErr(e); el.disabled = false; }
   },
   kycSubmit: async function () { try { await act('kycSubmit', {}); S.reg.step = 1; go('kyc'); } catch (e) { showErr(e); } },
@@ -754,12 +762,12 @@ document.addEventListener('submit', async function (ev) {
       var r = S.reg; r.name = val('rg-name'); r.phone = phoneOf('rg'); r.password = document.getElementById('rg-p').value; r.branch = val('rg-b'); r.terms = document.getElementById('rg-t').checked;
       if (!r.terms) throw new Error('terms');
       var x = await api('/app/api/register/start', { name: r.name, phone: r.phone, password: r.password, branch: r.branch, terms: true });
-      r.devCode = x.devCode; r.step = 2; render();
+      r.devCode = x.devCode; r.channel = x.channel; r.step = 2; render();
     } else if (k === 'reg2') {
       await api('/app/api/register/verify', { phone: S.reg.phone, code: val('rg-c') });
       S.reg.password = null; S.reg.step = 3; await loadState(); S.view = 'register'; render();
     } else if (k === 'forgot1') {
-      S.form.phone = phoneOf('fg'); var y = await api('/app/api/forgot/start', { phone: S.form.phone }); S.form.sent = true; S.form.devCode = y.devCode; render();
+      S.form.phone = phoneOf('fg'); var y = await api('/app/api/forgot/start', { phone: S.form.phone }); S.form.sent = true; S.form.devCode = y.devCode; S.form.channel = y.channel; render();
     } else if (k === 'forgot2') {
       await api('/app/api/forgot/reset', { phone: S.form.phone, code: val('fg-c'), password: document.getElementById('fg-p').value });
       toast(t('password_reset')); go('login');
