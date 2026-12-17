@@ -22,7 +22,7 @@ if [ ! -f .env ]; then
   sed -i "s|^SITE_ADDRESS=.*|SITE_ADDRESS=$SITE|; s|^CUSTOMER_HOST=.*|CUSTOMER_HOST=$APP|; s|^WA_TOKEN=.*|WA_TOKEN=$WA_TOKEN|; s|^WA_PHONE_ID=.*|WA_PHONE_ID=$WA_PHONE_ID|" .env
   chmod 600 .env
 fi
-. ./.env
+SITE_ADDRESS=$(grep "^SITE_ADDRESS=" .env | cut -d= -f2-)
 
 # مجلد البيانات يجب أن يملكه مستخدم التطبيق داخل الحاوية (1000)
 mkdir -p data && chown -R 1000:1000 data
