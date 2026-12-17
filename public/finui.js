@@ -222,7 +222,7 @@ var FORMS = {
       fld('o-note', 'ملاحظة', '<textarea id="o-note" maxlength="300"></textarea>');
   },
   agent_settle: function (p) {
-    return fld('o-agent', 'الوكيل', '<select id="o-agent">' + agentOpts(p.agentId) + '</select>') +
+    return ((F().agents || []).length ? '' : '<div class="notice">لا يوجد وكلاء بعد. أضف الوكيل من «الفريق» بدور «وكيل خارجي»، ثم أكمل ملفه (العمولة والسقف) من «الوكلاء» ← «الملف».</div>') + fld('o-agent', 'الوكيل', '<select id="o-agent">' + agentOpts(p.agentId) + '</select>') +
       '<div class="f3">' + fld('o-dir', 'الاتجاه', '<select id="o-dir">' + opts([['pay', 'ندفع له'], ['receive', 'نقبض منه']], p.direction || 'pay') + '</select>') + fld('o-cur', 'العملة', curSel('o-cur', p.currency)) + fld('o-amt', 'المبلغ', amtInp('o-amt', p.amount)) + '</div>' +
       '<div class="f2">' + fld('o-via', 'عن طريق', '<select id="o-via">' + opts([['cash', 'صندوق فرع'], ['bank', 'حساب بنكي']], 'cash') + '</select>') + fld('o-branch', 'الصندوق', '<select id="o-branch">' + opts(CB, myBranch()) + '</select>') + fld('o-bank', 'الحساب البنكي', '<select id="o-bank"><option value="">—</option>' + banksOpts() + '</select>') + '</div>' +
       fld('o-note', 'الإثبات / رقم الإيصال (إلزامي)', '<textarea id="o-note" maxlength="300"></textarea>') + '<div class="small muted">تحتاج التسوية اعتماد المدير العام قبل تسجيلها.</div>';
@@ -867,18 +867,15 @@ EXT.onChange.push(function (ev) { if (ev.target.classList && ev.target.classList
  * ====================================================================== */
 var repPeriod = 'month', repBranch = '';
 function periodRange() {
-  var to = new Date(Date.now() + 60000), from = new Date(); from.setHours(0, 0, 0, 0);
-  if (repPeriod === 'week') from.setDate(from.getDate() - 6);
-  if (repPeriod === 'month') from.setDate(from.getDate() - 29);
-  if (repPeriod === 'all') return { from: '', to: '' };
-  return { from: from.toISOString(), to: to.toISOString() };
+  var b = K.periodBounds(repPeriod, 'fin');
+  return { from: b.from ? b.from.toISOString() : '', to: b.to ? b.to.toISOString() : (b.from ? new Date(Date.now() + 60000).toISOString() : '') };
 }
 EXT.views.finreports = function () {
   var r = role(), pr = periodRange();
-  var key = 'rep:' + repPeriod + ':' + repBranch;
+  var key = 'rep:' + repPeriod + ':' + repBranch + ':' + (repPeriod === 'custom' ? JSON.stringify(K.customRange('fin')) : (pr.from || '').slice(0, 13));
   var d = lazy(key, '/api/fin/report?from=' + encodeURIComponent(pr.from) + '&to=' + encodeURIComponent(pr.to) + '&branch=' + encodeURIComponent(repBranch));
   var h = '<div class="top"><h1>التقارير المالية</h1>' + (r !== 'manager' ? '<select id="rep-branch" aria-label="الفرع" class="sel">' + opts([['', 'كل الفروع']].concat(CB.map(function (b) { return [b, 'فرع ' + b]; })), repBranch) + '</select>' : '') + '</div>' +
-    K.pills([['today', 'اليوم'], ['week', 'آخر 7 أيام'], ['month', 'آخر 30 يوماً'], ['all', 'الكل']], repPeriod, 'repPeriod');
+    K.periodPicker(repPeriod, 'repPeriod', 'fin');
   if (!d) return h + LOADING; if (d.error) return h + errBox(d);
   S._rep = d;
   var inc = {}; d.income.forEach(function (x) { (inc[x.currency] = inc[x.currency] || {})[x.kind] = Number(x.net); });
@@ -887,7 +884,7 @@ EXT.views.finreports = function () {
     return '<tr><td><b>' + c + '</b></td><td>' + M(x.comm || 0, c) + '</td><td>' + M(x.agentcomm || 0, c) + '</td><td>' + M(x.cashdiff || 0, c) + '</td><td>' + M(x.expense || 0, c) + '</td><td><b>' + M(net, c) + '</b></td></tr>';
   }), 'لا إيرادات في هذه الفترة');
   h += '<div class="kpis" style="margin-top:12px"><div class="kpi"><span>عمليات مصارفة</span><b>' + d.fx.count + '</b></div><div class="kpi"><span>ربح فرق الصرف التقديري</span><b>' + esc(KG.fmtMoney(d.fx.profitBase, 'USD')) + ' <small>USD</small></b></div></div>' +
-    '<div class="small muted">ربح فرق الصرف = الفرق بين سعر التنفيذ ومتوسط سعري الشراء والبيع وقت العملية، مقوّماً بالريال اليمني.</div>';
+    '<div class="small muted">ربح فرق الصرف = الفرق بين سعر التنفيذ ومتوسط سعري الشراء والبيع وقت العملية، مقوّماً بالدولار.</div>';
   h += '<h2 class="rh">حجم التحويلات حسب الدولة <button class="btn sm" data-act="repCsv" data-t="volume">Excel</button></h2>' + tbl(['الدولة', 'العملة', 'عدد الحوالات', 'المبلغ', 'العمولات'], d.volume.map(function (x) { return '<tr><td><b>' + esc(x.country) + '</b></td><td>' + x.currency + '</td><td>' + x.n + '</td><td>' + M(Number(x.amount), x.currency) + '</td><td>' + M(Number(x.commission), x.currency) + '</td></tr>'; }));
   h += '<h2 class="rh">أرصدة الصناديق الآن</h2>' + tbl(['الفرع'].concat(CUR), Object.keys(d.cash).map(function (b) { return '<tr><td><b>' + esc(b) + '</b></td>' + CUR.map(function (c) { var x = d.cash[b][c]; return '<td>' + (x && x.bal ? M(x.bal, c) : '<span class="muted">—</span>') + '</td>'; }).join('') + '</tr>'; }));
   h += '<h2 class="rh">فروقات إغلاق الصناديق</h2>' + tbl(['الموظف', 'الفرع', 'أُغلق', 'الفرق', 'الملاحظة'], d.sessions.map(function (s) { return '<tr><td>' + esc(K.nm(s.user)) + '</td><td>' + esc(s.branch) + '</td><td class="small">' + K.fmt(s.closedAt) + '</td><td>' + Object.keys(s.close).filter(function (c) { return s.close[c].diff; }).map(function (c) { return M(s.close[c].diff, c, true); }).join('<br>') + '</td><td class="small">' + esc(s.note || '') + '</td></tr>'; }), 'لا فروقات. كل الصناديق مطابقة.');

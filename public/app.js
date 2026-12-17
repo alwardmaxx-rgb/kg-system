@@ -115,6 +115,8 @@ function render() {
   if (r === 'gm' || r === 'manager' || r === 'accountant') nav.push(['reports', 'التقارير', 0]);
   if (r === 'gm') nav.push(['team', 'الفريق', 0]);
   if (EXT.nav) nav = EXT.nav(nav, r, c);
+  var hid = (m.role !== 'gm' && m.hide) || [];
+  if (hid.length) nav = nav.filter(function (n) { return hid.indexOf(n[0]) < 0; }).filter(function (n, i, a) { return n[0] !== '-' || (a[i + 1] && a[i + 1][0] !== '-'); });
   if (!nav.some(function (n) { return n[0] === S.view; })) S.view = 'home';
   var core = { home: renderHome, tasks: renderTasks, board: renderBoard, reports: renderReports, team: renderTeam };
   var body = (core[S.view] || EXT.views[S.view])();
@@ -230,7 +232,30 @@ function renderBoard() {
     (list.length ? '<div class="list">' + list.map(cardItem).join('') + '</div>' : '<div class="empty">لا توجد طلبات هنا</div>');
 }
 
-function inPeriod(iso) { if (!iso) return false; if (S.period === 'all') return true; var d = new Date(iso), start = new Date(); start.setHours(0, 0, 0, 0); if (S.period === 'week') start.setDate(start.getDate() - 6); if (S.period === 'month') start.setDate(start.getDate() - 29); return d >= start; }
+/* فترات التقارير: اليوم، أمس، قبل أمس، أسبوع، الشهر، الشهر الماضي، 30 يوماً، الكل، أو فترة يحددها المستخدم */
+var PERIODS = [['today', 'اليوم'], ['yesterday', 'أمس'], ['before', 'قبل أمس'], ['week', 'آخر 7 أيام'], ['month', 'هذا الشهر'], ['lastmonth', 'الشهر الماضي'], ['d30', 'آخر 30 يوماً'], ['all', 'الكل'], ['custom', 'فترة محددة']];
+function ymd(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+function customRange(key) { S.pr = S.pr || {}; if (!S.pr[key]) { var a = new Date(); a.setDate(1); S.pr[key] = { from: ymd(a), to: ymd(new Date()) }; } return S.pr[key]; }
+function periodBounds(p, key) {
+  var day = 864e5, s = new Date(); s.setHours(0, 0, 0, 0);
+  var back = function (n) { var x = new Date(s); x.setDate(x.getDate() - n); return x; };
+  switch (p) {
+    case 'today': return { from: s, to: null };
+    case 'yesterday': return { from: back(1), to: s };
+    case 'before': return { from: back(2), to: back(1) };
+    case 'week': return { from: back(6), to: null };
+    case 'month': return { from: new Date(s.getFullYear(), s.getMonth(), 1), to: null };
+    case 'lastmonth': return { from: new Date(s.getFullYear(), s.getMonth() - 1, 1), to: new Date(s.getFullYear(), s.getMonth(), 1) };
+    case 'd30': case 'month30': return { from: back(29), to: null };
+    case 'custom': var c = customRange(key || 'x'), f = new Date(c.from + 'T00:00:00'), t = new Date(c.to + 'T00:00:00'); if (isNaN(f)) f = s; if (isNaN(t)) t = s; if (t < f) { var z = f; f = t; t = z; } return { from: f, to: new Date(t.getTime() + day) };
+  }
+  return { from: null, to: null };
+}
+function periodLabel(p, key) { if (p === 'custom') { var c = customRange(key); return 'من ' + c.from + ' إلى ' + c.to; } var x = PERIODS.find(function (y) { return y[0] === p; }); return x ? x[1] : ''; }
+function periodPicker(cur, actn, key) {
+  return pills(PERIODS, cur, actn) + (cur === 'custom' ? '<div class="row small" style="margin:-4px 0 12px;gap:8px"><label for="' + key + '-from">من</label><input type="date" class="sel" id="' + key + '-from" data-pr="' + key + '" value="' + esc(customRange(key).from) + '"><label for="' + key + '-to">إلى</label><input type="date" class="sel" id="' + key + '-to" data-pr="' + key + '" value="' + esc(customRange(key).to) + '"></div>' : '');
+}
+function inPeriod(iso) { if (!iso) return false; var b = periodBounds(S.period, 'tasks'), d = new Date(iso); return (!b.from || d >= b.from) && (!b.to || d < b.to); }
 function avg(a) { return a.length ? a.reduce(function (x, y) { return x + y; }, 0) / a.length : null; }
 function renderReports() {
   var vt = S.tasks;
@@ -253,7 +278,7 @@ function renderReports() {
   var byC = {};
   S.cards.filter(function (c) { return inPeriod(c.createdAt); }).forEach(function (c) { (byC[c.country] = byC[c.country] || []).push(c); });
   var crow = Object.keys(byC).map(function (k) { var a = byC[k]; return { k: k, n: a.length, fr: avg(a.filter(function (c) { return c.firstReplyAt; }).map(function (c) { return new Date(c.firstReplyAt) - new Date(c.createdAt); })), acc: Math.round(a.filter(function (c) { return c.acceptedAt; }).length / a.length * 100), exp: a.filter(function (c) { return cardStatus(c) === 'expired'; }).length }; }).sort(function (a, b) { return b.n - a.n; });
-  var h = '<div class="top"><h1>التقارير</h1><button class="btn" data-act="exportCsv">نسخ تقرير الموظفين (CSV)</button></div>' + pills([['today', 'اليوم'], ['week', 'آخر 7 أيام'], ['month', 'آخر 30 يوماً'], ['all', 'الكل']], S.period, 'period');
+  var h = '<div class="top"><h1>التقارير</h1><button class="btn" data-act="exportCsv">نسخ تقرير الموظفين (CSV)</button></div>' + periodPicker(S.period, 'period', 'tasks');
   h += '<h2 style="margin:8px 0 10px">أداء المهام لكل موظف</h2><div class="tablebox"><table><thead><tr><th>الموظف</th><th>أُسندت</th><th>أُنجزت</th><th>أُكدت</th><th>متأخرة</th><th>مرات الإرجاع</th><th>متوسط الإنجاز</th><th>في الوقت</th></tr></thead><tbody>' +
     (rows.length ? rows.map(function (r) { return '<tr><td><b>' + esc(nm(r.id)) + '</b></td><td>' + r.assigned + '</td><td style="color:var(--ok);font-weight:600">' + r.done + '</td><td>' + r.confirmed + '</td><td style="color:var(--warn);font-weight:600">' + r.late + '</td><td>' + r.ret + '</td><td>' + fmtDur(r.dur) + '</td><td>' + (r.pct == null ? '—' : '<div class="row"><div class="bar sp"><i style="width:' + r.pct + '%"></i></div><span>' + r.pct + '%</span></div>') + '</td></tr>'; }).join('') : '<tr><td colspan="8" class="muted">لا يوجد موظفون بعد</td></tr>') + '</tbody></table></div>';
   h += '<p class="muted small">زمن الإنجاز = من إنشاء المهمة حتى ضغط «تم»، ولا تُحسب مدة انتظار التأكيد على الموظف.</p>';
@@ -361,6 +386,7 @@ function memberModal(id) {
     '<div class="f2"><div class="field"><label for="m-label">الاسم الكامل (مثل: أحمد علي، وليس المسمى الوظيفي)</label><input id="m-label" maxlength="60" value="' + esc(m.label || '') + '"></div><div class="field"><label for="m-user">اسم المستخدم (إنجليزي)</label><input id="m-user" dir="ltr" maxlength="40" value="' + esc(m.username || '') + '" autocomplete="off"></div><div class="field"><label for="m-pass">' + (id ? 'كلمة مرور جديدة (اتركها فارغة لعدم التغيير)' : 'كلمة مرور مؤقتة (8 أحرف على الأقل)') + '</label><input id="m-pass" type="text" dir="ltr" autocomplete="new-password"></div>' +
     '<div class="field"><label for="m-role">الدور</label><select id="m-role">' + Object.keys(ROLES).map(function (k) { return opt(k, ROLES[k], m.role === k); }).join('') + '</select></div><div class="field"><label for="m-branch">الفرع</label><select id="m-branch">' + BRANCHES.map(function (b) { return opt(b, b, m.branch === b); }).join('') + '</select></div><div class="field"><label for="m-mgr">المدير المباشر (يؤكد مهامه)</label><select id="m-mgr">' + opt('', 'بدون', !m.managerId) + mgrs.map(function (k) { return opt(k, nmFull(k), m.managerId === k); }).join('') + '</select></div></div>' +
     '<div class="field"><label>التخصصات (الدول التي تصله طلباتها)</label><div class="chips" id="m-specs">' + specChips() + '</div><div class="row"><label for="m-newspec" class="sr">دولة أخرى</label><input id="m-newspec" placeholder="دولة أخرى" class="sp" style="min-height:40px;border-radius:10px;border:1px solid var(--line);background:var(--bg);padding:0 12px"><button class="btn sm" data-act="addSpec">إضافة</button></div></div>' +
+    '<div class="field" id="m-hide-box"' + (m.role === 'gm' ? ' hidden' : '') + '><label>الأقسام التي لا تظهر له</label><div class="small muted" style="margin-bottom:6px">يرى كل مستخدم ما يسمح به دوره. اختر هنا ما تريد إخفاءه عنه فوق ذلك، مثلاً «سجل التدقيق» أو «العملاء».</div><div class="chips">' + KG.SECTIONS.map(function (x) { var on = (m.hide || []).indexOf(x[0]) >= 0; return '<label class="chip ' + (on ? 'on' : '') + '"><input type="checkbox" class="sr mhide" value="' + x[0] + '"' + (on ? ' checked' : '') + '>' + esc(x[1]) + '</label>'; }).join('') + '</div></div>' +
     '<label class="row"><input type="checkbox" id="m-active"' + (m.active !== false ? ' checked' : '') + ' style="width:20px;height:20px"> حساب نشط (الإيقاف يُخرجه فوراً من كل الأجهزة)</label>' +
     '<div class="actions"><button class="btn gold" data-act="saveMember">حفظ</button><button class="btn" data-act="close">إلغاء</button></div>');
 }
@@ -427,7 +453,7 @@ var A = {
   editMember: function (el) { memberModal(el.dataset.id); },
   toggleSpec: function (el) { var v = el.dataset.v, sp = S.modal.specs, i = sp.indexOf(v); if (i >= 0) sp.splice(i, 1); else sp.push(v); document.getElementById('m-specs').innerHTML = specChips(); },
   addSpec: function () { var i = document.getElementById('m-newspec'); var v = i.value.trim(); if (v && S.modal.specs.indexOf(v) < 0) { S.modal.specs.push(v); document.getElementById('m-specs').innerHTML = specChips(); } i.value = ''; },
-  saveMember: function () { act('saveMember', { id: S.modal.id, label: val('m-label'), username: val('m-user'), password: document.getElementById('m-pass').value, role: val('m-role'), branch: val('m-branch'), managerId: val('m-mgr') || null, specialties: S.modal.specs.slice(), active: document.getElementById('m-active').checked }, 'حُفظ').then(closeModal, function () {}); }
+  saveMember: function () { act('saveMember', { id: S.modal.id, label: val('m-label'), username: val('m-user'), password: document.getElementById('m-pass').value, role: val('m-role'), branch: val('m-branch'), managerId: val('m-mgr') || null, specialties: S.modal.specs.slice(), active: document.getElementById('m-active').checked, hide: Array.prototype.map.call(document.querySelectorAll('.mhide:checked'), function (i) { return i.value; }) }, 'حُفظ').then(closeModal, function () {}); }
 };
 
 document.addEventListener('click', function (ev) { var el = ev.target.closest('[data-act]'); if (!el) return; var f = A[el.dataset.act]; if (f) { if (el.dataset.act !== 'scrim') ev.preventDefault(); f(el, ev); } });
@@ -446,7 +472,7 @@ function uploadCardFiles(input) {
     rd.readAsDataURL(file);
   });
 }
-document.addEventListener('change', function (ev) { if (ev.target.id === 'c-file') return uploadCardFiles(ev.target); if (ev.target.id === 'c-vis') { var bx = document.getElementById('c-viewers-box'); if (bx) bx.hidden = ev.target.value !== 'custom'; } if (ev.target.classList && ev.target.classList.contains('cview')) ev.target.parentNode.classList.toggle('on', ev.target.checked); if (ev.target.id === 't-as') updApprHint(); EXT.onChange.forEach(function (f) { f(ev); }); });
+document.addEventListener('change', function (ev) { if (ev.target.dataset && ev.target.dataset.pr && ev.target.type === 'date') { var c = customRange(ev.target.dataset.pr); c[/-from$/.test(ev.target.id) ? 'from' : 'to'] = ev.target.value; render(); return; } if (ev.target.id === 'c-file') return uploadCardFiles(ev.target); if (ev.target.classList && ev.target.classList.contains('mhide')) ev.target.parentNode.classList.toggle('on', ev.target.checked); if (ev.target.id === 'm-role') { var hb = document.getElementById('m-hide-box'); if (hb) hb.hidden = ev.target.value === 'gm'; } if (ev.target.id === 'c-vis') { var bx = document.getElementById('c-viewers-box'); if (bx) bx.hidden = ev.target.value !== 'custom'; } if (ev.target.classList && ev.target.classList.contains('cview')) ev.target.parentNode.classList.toggle('on', ev.target.checked); if (ev.target.id === 't-as') updApprHint(); EXT.onChange.forEach(function (f) { f(ev); }); });
 document.addEventListener('input', function (ev) { if (ev.target.id === 'c-country') updRoute(); EXT.onInput.forEach(function (f) { f(ev); }); });
 document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && !document.getElementById('ask')) closeModal(); if (ev.key === 'Enter' && ev.target.id === 't-cm') { ev.preventDefault(); A.tComment(); } });
 document.addEventListener('submit', async function (ev) {
@@ -464,7 +490,7 @@ setInterval(function () { if (S.phase === 'app' && !S.modal) render(); }, 60000)
 
 window.KGApp = { S: S, EXT: EXT, A: A, esc: esc, fmt: fmt, fmtDur: fmtDur, nm: nm, me: me, role: role, isGM: isGM, isMgr: isMgr, toast: toast, st: st,
   pills: pills, act: act, post: post, loadState: loadState, render: render, openModal: openModal, closeModal: closeModal, refreshModal: refreshModal,
-  head: head, opt: opt, nmFull: nmFull, val: val, askText: askText, localInput: localInput, localToIso: localToIso, kpi: kpi, vals: vals, activeMembers: activeMembers, COUNTRIES: COUNTRIES };
+  head: head, opt: opt, nmFull: nmFull, periodBounds: periodBounds, periodPicker: periodPicker, periodLabel: periodLabel, customRange: customRange, val: val, askText: askText, localInput: localInput, localToIso: localToIso, kpi: kpi, vals: vals, activeMembers: activeMembers, COUNTRIES: COUNTRIES };
 document.addEventListener('DOMContentLoaded', function () {
   if (knownView(location.hash.slice(1))) S.view = location.hash.slice(1);
   loadState();

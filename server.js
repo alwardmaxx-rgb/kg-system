@@ -151,7 +151,7 @@ function stateFor(uid) {
   const mem = {};
   for (const id of Object.keys(members)) {
     const m = members[id];
-    mem[id] = { label: m.label, role: m.role, branch: m.branch, managerId: m.managerId || null, specialties: m.specialties || [], active: m.active !== false };
+    mem[id] = { label: m.label, role: m.role, branch: m.branch, managerId: m.managerId || null, specialties: m.specialties || [], active: m.active !== false, hide: m.hide || [] };
     if (r === 'gm') { mem[id].username = creds[id].username; mem[id].createdAt = m.createdAt; }
   }
   return {
@@ -214,7 +214,9 @@ const actions = {
     if (id && password && password.length < 8) fail('كلمة المرور يجب أن تكون 8 أحرف على الأقل');
     if (id && members[id].role === 'gm' && (role !== 'gm' || !active) && activeGMs(id).length === 0) fail('يجب أن يبقى مدير عام نشط واحد على الأقل');
 
-    const data = { label, role, branch, managerId, specialties, active, updatedAt: now() };
+    const keys = KG.SECTIONS.map((x) => x[0]);
+    const hide = role === 'gm' ? [] : [...new Set((Array.isArray(p.hide) ? p.hide : []).map(String))].filter((k) => keys.includes(k));
+    const data = { label, role, branch, managerId, specialties, active, hide, updatedAt: now() };
     if (id) {
       data.createdAt = members[id].createdAt;
       members[id] = data;

@@ -52,7 +52,7 @@
   function canSeeTask(members, uid, t) {
     var r = roleOf(members, uid);
     if (!r || r === 'agent') return false;
-    if (r === 'gm' || r === 'accountant') return true;
+    if (r === 'gm') return true;
     if (t.assignee === uid || t.creator === uid || t.approver === uid) return true;
     if (r === 'manager' && teamOf(members, uid).indexOf(t.assignee) >= 0) return true;
     return false;
@@ -145,10 +145,18 @@
   }
   function toMajor(minor, cur) { return minor / Math.pow(10, DEC[cur] == null ? 2 : DEC[cur]); }
 
+  /* الأقسام التي يستطيع المدير العام إخفاءها عن أي مستخدم (فوق ما يسمح به دوره) */
+  var SECTIONS = [['tasks', 'المهام'], ['board', 'الطلبات الداخلية'], ['reports', 'التقارير'], ['creqs', 'طلبات العملاء'], ['cchats', 'محادثات العملاء'],
+    ['cash', 'الصندوق والشباك'], ['transfers', 'الحوالات'], ['customers', 'العملاء'], ['approvals', 'الاعتمادات'], ['agents', 'الوكلاء'],
+    ['ledger', 'الدفتر المحاسبي'], ['rates', 'الأسعار والعمولات'], ['finreports', 'التقارير المالية'], ['audit', 'سجل التدقيق']];
+  var CAP_SECTION = { counter: 'cash', customers: 'customers', approve: 'approvals', ledger: 'ledger', settle: 'ledger', finReports: 'finreports' };
+  function hidden(members, uid, section) { var m = members[uid]; return !!(m && m.role !== 'gm' && m.hide && m.hide.indexOf(section) >= 0); }
+
   /* صلاحيات المال */
   function can(members, uid, cap, extra) {
     var r = roleOf(members, uid);
     if (!r) return false;
+    if (CAP_SECTION[cap] && hidden(members, uid, CAP_SECTION[cap])) return false;
     switch (cap) {
       case 'counter': return r === 'gm' || r === 'manager' || r === 'employee';        // عمليات الشباك
       case 'customers': return r === 'gm' || r === 'manager' || r === 'employee' || r === 'accountant';
@@ -168,6 +176,7 @@
     activeIds: activeIds, roleOf: roleOf, teamOf: teamOf, isManagerRole: isManagerRole,
     assignable: assignable, approverFor: approverFor, canSeeTask: canSeeTask,
     cardStatus: cardStatus, canHandle: canHandle, canSeeCard: canSeeCard, specsOf: specsOf,
+    SECTIONS: SECTIONS, hidden: hidden,
     DEC: DEC, BASE: BASE, CUR_NAMES: CUR_NAMES, CASH_BRANCHES: CASH_BRANCHES, DEFAULT_CURRENCIES: DEFAULT_CURRENCIES,
     setCurrencies: setCurrencies, rateConv: rateConv, crossRate: crossRate, BRANCH_COUNTRY: BRANCH_COUNTRY,
     toMinor: toMinor, fmtMoney: fmtMoney, toMajor: toMajor, can: can
