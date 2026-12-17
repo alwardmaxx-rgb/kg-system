@@ -19,7 +19,7 @@ function fmtDate(iso, withTime) { if (!iso) return '—'; var o = { day: 'numeri
 function money(m, c, signed) { return '<span class="num" dir="ltr">' + esc(KG.fmtMoney(m, c, signed)) + ' ' + c + '</span>'; }
 function br(name) { return t('br.' + name) !== 'br.' + name ? t('br.' + name) : name; }
 function ctry(name) { if (!name || name === '*') return t('all_countries'); var k = 'c.' + name; return t(k) !== k ? t(k) : name; }
-function curName(c) { return t('cur.' + c); }
+function curName(c) { var k = 'cur.' + c, v = t(k); return v !== k ? v : (KG.CUR_NAMES[c] || c); }
 function newIdem() { var a = new Uint8Array(16); crypto.getRandomValues(a); return Array.prototype.map.call(a, function (b) { return ('0' + b.toString(16)).slice(-2); }).join(''); }
 function errText(e) {
   var m = (e && e.message) || String(e);
@@ -31,7 +31,7 @@ function errText(e) {
 }
 function me() { return S.st && S.st.me; }
 function approved() { return !!(me() && me().approved); }
-function pub() { return (S.st && S.st.public) || S.pub || { rates: [], commRules: [], branches: [], agents: [], history: [], features: {} }; }
+function pub() { var p = (S.st && S.st.public) || S.pub; if (p && p !== S._curSynced) { S._curSynced = p; syncCur(p); } return p || { rates: [], commRules: [], branches: [], agents: [], history: [], features: {} }; }
 function toast(msg, bad) { var el = document.getElementById('toast'); el.innerHTML = '<div class="toast' + (bad ? ' bad' : '') + '" role="status">' + esc(msg) + '</div>'; clearTimeout(toast.t); toast.t = setTimeout(function () { el.innerHTML = ''; }, 3800); }
 function val(id) { var e = document.getElementById(id); return e ? e.value.trim() : ''; }
 function phoneOf(prefix) { var c = val(prefix + '-cc'), n = val(prefix + '-n').replace(/[^\d٠-٩]/g, '').replace(/^0+/, ''); return n ? c + n : ''; }
@@ -74,7 +74,8 @@ async function act(type, payload, idem) {
   await loadState(true);
   return r;
 }
-async function loadPublic() { try { S.pub = await api('/app/api/public'); try { localStorage.setItem('kg-c-pub', JSON.stringify(S.pub)); } catch (e) {} } catch (e) { try { S.pub = JSON.parse(localStorage.getItem('kg-c-pub')); S.offline = true; } catch (e2) {} } }
+function syncCur(p) { if (p && p.currencies) KG.setCurrencies(p.currencies); }
+async function loadPublic() { try { S.pub = await api('/app/api/public'); syncCur(S.pub); try { localStorage.setItem('kg-c-pub', JSON.stringify(S.pub)); } catch (e) {} } catch (e) { try { S.pub = JSON.parse(localStorage.getItem('kg-c-pub')); S.offline = true; } catch (e2) {} } }
 var loading = null;
 async function loadState(silent) {
   if (loading) return loading;
@@ -246,8 +247,8 @@ VIEWS.home = function () {
         '<span class="amt num" dir="ltr">' + esc(KG.fmtMoney(b.avail, c)) + '<small>' + c + '</small></span><span class="sub">' + (b.held ? '<span>' + esc(t('held')) + ' <span class="num" dir="ltr">' + esc(KG.fmtMoney(b.held, c)) + '</span></span>' : '<span>' + esc(t('statement')) + '</span>') + '</span><span class="seal" aria-hidden="true">KG</span></button>';
     }).join('') + '</div>' + (cs.length > 1 ? '<div class="dots" aria-hidden="true">' + cs.map(function (c, i) { return '<i class="' + (i ? '' : 'on') + '"></i>'; }).join('') + '</div>' : '');
   } else {
-    var ru = pub().rates.find(function (r) { return r.currency === 'USD' && r.branch === '*'; });
-    if (ru) h += '<button class="note-card single ratecard" data-go="rates" data-cur="USD"><span class="lbl2">' + esc(t('today_rate', { cur: curName('USD') })) + '</span><div class="two"><div><span class="lbl2">' + esc(t('buy')) + '</span><div class="r num">' + ru.buy + '</div></div><div><span class="lbl2">' + esc(t('sell')) + '</span><div class="r num">' + ru.sell + '</div></div></div><span class="sub">' + esc(t('rates.updated', { at: fmtDate(ru.updatedAt) })) + '</span><span class="seal" aria-hidden="true">YER</span></button>';
+    var ru = pub().rates.find(function (r) { return r.currency === 'YER' && r.branch === '*'; });
+    if (ru) h += '<button class="note-card single ratecard" data-go="rates" data-cur="YER"><span class="lbl2">' + esc(t('today_rate', { cur: curName('USD') })) + '</span><div class="two"><div><span class="lbl2">' + esc(t('buy')) + '</span><div class="r num">' + ru.buy + '</div></div><div><span class="lbl2">' + esc(t('sell')) + '</span><div class="r num">' + ru.sell + '</div></div></div><span class="sub">' + esc(t('rates.updated', { at: fmtDate(ru.updatedAt) })) + '</span><span class="seal" aria-hidden="true">YER</span></button>';
   }
   var acts = [['transfer', 'swap', t('nav.transfer')], ['withdraw', 'download', t('withdraw')]];
   if (st.balances) acts.push(['exchange', 'exchange', t('exchange')]);
@@ -333,10 +334,12 @@ function countries() {
   if (p.commRules.some(function (r) { return r.country === '*'; })) ['اليمن', 'روسيا', 'تركيا', 'ألمانيا', 'السعودية', 'الإمارات', 'مصر', 'الأردن', 'الصين', 'أمريكا'].forEach(function (c) { set[c] = 1; });
   return Object.keys(set);
 }
-function feeFor(country, pk, c, amount) {
-  var method = pk === 'bank' ? 'bank' : 'cash';
-  var rules = pub().commRules.filter(function (r) { return r.currency === c && (r.country === country || r.country === '*') && (r.method === method || r.method === '*') && amount >= r.min_amt && (r.max_amt == null || amount <= r.max_amt); });
-  rules.sort(function (a, b) { return (((b.country !== '*') * 2 + (b.method !== '*')) - ((a.country !== '*') * 2 + (a.method !== '*'))) || b.min_amt - a.min_amt; });
+function fromCountry() { var m = me(); return (m && BR_COUNTRY[m.branch]) || S.form.cfrom || BR_COUNTRY[BR[0]]; }
+function feeFor(country, pk, c, amount, from) {
+  var method = pk === 'bank' ? 'bank' : 'cash', fc = from || fromCountry();
+  var rules = pub().commRules.filter(function (r) { var rf = r.from_country || '*'; return r.currency === c && (rf === fc || rf === '*') && (r.country === country || r.country === '*') && (r.method === method || r.method === '*') && amount >= r.min_amt && (r.max_amt == null || amount <= r.max_amt); });
+  var score = function (r) { return ((r.from_country || '*') !== '*') * 4 + (r.country !== '*') * 2 + (r.method !== '*'); };
+  rules.sort(function (a, b) { return (score(b) - score(a)) || b.min_amt - a.min_amt; });
   var r = rules[0]; return r ? Math.max(r.min_fee, r.fixed + Math.round(amount * r.pct / 100)) : null;
 }
 VIEWS.transfer = function () {
@@ -448,16 +451,16 @@ function transferDetail(x) {
 /* ---------- الأسعار ---------- */
 VIEWS.rates = function () {
   var p = pub(), st = S.st;
-  var rs = CUR.filter(function (c) { return c !== KG.BASE; }).map(function (c) { return p.rates.find(function (r) { return r.currency === c && r.branch === '*'; }); }).filter(Boolean);
+  var rs = CUR.filter(function (c) { return c !== 'USD'; }).map(function (c) { return p.rates.find(function (r) { return r.currency === c && r.branch === '*'; }); }).filter(Boolean);
   var last = rs.reduce(function (m, r) { return !m || r.updatedAt > m ? r.updatedAt : m; }, null);
   var h = header(t('rates.title'), st ? 'home' : 'welcome') + '<p class="muted small">' + esc(t('rates.updated', { at: last ? fmtDate(last) : '—' })) + '</p>' +
-    '<div class="rtable" role="table"><div class="rrow head" role="row"><span role="columnheader">' + esc(t('rates.vs_yer')) + '</span><span role="columnheader">' + esc(t('buy')) + '</span><span role="columnheader">' + esc(t('sell')) + '</span></div>' +
+    '<div class="rtable" role="table"><div class="rrow head" role="row"><span role="columnheader">' + esc(t('rates.vs_usd')) + '</span><span role="columnheader">' + esc(t('buy')) + '</span><span role="columnheader">' + esc(t('sell')) + '</span></div>' +
     (rs.length ? rs.map(function (r) { return '<div class="rrow" role="row"><span role="cell"><b>' + r.currency + '</b><small>' + esc(curName(r.currency)) + '</small></span><span role="cell" class="num">' + r.buy + '</span><span role="cell" class="num">' + r.sell + '</span></div>'; }).join('') : '<div class="empty">' + esc(t('no_rates')) + '</div>') + '</div>';
   h += chart30(p.history);
   if (st && approved()) h += '<button class="btn ghost block" data-act="alertM">' + icon('bell') + esc(t('alert_me')) + '</button>' + (st.alerts.filter(function (a) { return a.active; }).length ? '<div class="ops">' + st.alerts.filter(function (a) { return a.active; }).map(function (a) { return '<div class="op"><div class="grow"><b>' + a.currency + ' · ' + esc(t(a.side)) + ' ' + esc(a.direction === 'above' ? '≥' : '≤') + ' ' + a.target + '</b></div><button class="link" data-delalert="' + a.id + '">' + esc(t('delete')) + '</button></div>'; }).join('') + '</div>' : '');
   var f = S.form, cur = f.ccur || 'USD', cs = countries();
   var amt = KG.toMinor(f.camt, cur), fee = amt ? feeFor(f.cctry || cs[0], f.cpk || 'cash', cur, amt) : null;
-  h += '<h2 class="sec">' + esc(t('calc')) + '</h2><div class="card"><div class="two"><div class="field"><label for="cc-c">' + esc(t('country')) + '</label><select id="cc-c" data-f="cctry">' + cs.map(function (c) { return '<option value="' + esc(c) + '"' + (c === f.cctry ? ' selected' : '') + '>' + esc(ctry(c)) + '</option>'; }).join('') + '</select></div>' +
+  h += '<h2 class="sec">' + esc(t('calc')) + '</h2><div class="card">' + (me() ? '' : '<div class="field"><label for="cc-f">' + esc(t('from_country')) + '</label><select id="cc-f" data-f="cfrom">' + BR.map(function (b) { var c = BR_COUNTRY[b]; return '<option value="' + esc(c) + '"' + (c === fromCountry() ? ' selected' : '') + '>' + esc(ctry(c)) + '</option>'; }).join('') + '</select></div>') + '<div class="two"><div class="field"><label for="cc-c">' + esc(t('to_country')) + '</label><select id="cc-c" data-f="cctry">' + cs.map(function (c) { return '<option value="' + esc(c) + '"' + (c === f.cctry ? ' selected' : '') + '>' + esc(ctry(c)) + '</option>'; }).join('') + '</select></div>' +
     '<div class="field"><label for="cc-pk">' + esc(t('delivery')) + '</label><select id="cc-pk" data-f="cpk"><option value="cash"' + (f.cpk !== 'bank' ? ' selected' : '') + '>' + esc(t('pk.cash')) + '</option><option value="bank"' + (f.cpk === 'bank' ? ' selected' : '') + '>' + esc(t('pk.bank')) + '</option></select></div></div>' +
     '<div class="field"><label for="cc-a">' + esc(t('amount')) + '</label><div class="amount" dir="ltr"><input id="cc-a" inputmode="decimal" data-f="camt" value="' + esc(f.camt || '') + '"><select id="cc-cur" data-f="ccur">' + CUR.filter(function (c) { return p.commRules.some(function (r) { return r.currency === c; }); }).map(function (c) { return '<option' + (c === cur ? ' selected' : '') + '>' + c + '</option>'; }).join('') + '</select></div></div>' +
     '<div class="summary flat"><div><span>' + esc(t('fee')) + '</span><b>' + (fee != null ? money(fee, cur) : amt ? esc(t('no_fee_rule')) : '—') + '</b></div><div><span>' + esc(t('receives')) + '</span><b class="pos">' + (amt ? money(amt, cur) : '—') + '</b></div></div>' +
@@ -467,7 +470,7 @@ VIEWS.rates = function () {
 function chart30(hist) {
   var by = {}; (hist || []).forEach(function (r) { (by[r.currency] = by[r.currency] || []).push(r); });
   var cs = Object.keys(by); if (!cs.length) return '';
-  var c = S.chartCur && by[S.chartCur] ? S.chartCur : (by.USD ? 'USD' : cs[0]); S.chartCur = c;
+  var c = S.chartCur && by[S.chartCur] ? S.chartCur : (by.YER ? 'YER' : cs[0]); S.chartCur = c;
   var pts = by[c].map(function (r) { return [new Date(r.at).getTime(), (r.buy + r.sell) / 2]; }), t1 = Date.now();
   var t0 = Math.max(t1 - 30 * 864e5, Math.min(pts[0][0], t1 - 864e5)); pts.push([t1, pts[pts.length - 1][1]]);
   var ys = pts.map(function (p) { return p[1]; }), lo = Math.min.apply(null, ys), hi = Math.max.apply(null, ys), lo0 = lo, hi0 = hi; if (hi === lo) { hi += hi * 0.01 || 1; lo -= lo * 0.01 || 1; }
@@ -619,7 +622,7 @@ var A = {
   },
   exPw: function () { doExchange({ password: document.getElementById('ex-pw').value }); },
   alertM: function () {
-    openModal(sheetHead(t('alert_me')) + '<div class="two"><div class="field"><label for="al-c">' + esc(t('currency')) + '</label><select id="al-c">' + CUR.filter(function (c) { return c !== KG.BASE; }).map(function (c) { return '<option>' + c + '</option>'; }).join('') + '</select></div><div class="field"><label for="al-s">' + esc(t('rate_type')) + '</label><select id="al-s"><option value="sell">' + esc(t('sell')) + '</option><option value="buy">' + esc(t('buy')) + '</option></select></div></div>' +
+    openModal(sheetHead(t('alert_me')) + '<div class="two"><div class="field"><label for="al-c">' + esc(t('currency')) + '</label><select id="al-c">' + CUR.filter(function (c) { return c !== 'USD'; }).map(function (c) { return '<option>' + c + '</option>'; }).join('') + '</select></div><div class="field"><label for="al-s">' + esc(t('rate_type')) + '</label><select id="al-s"><option value="sell">' + esc(t('sell')) + '</option><option value="buy">' + esc(t('buy')) + '</option></select></div></div>' +
       '<div class="field"><label for="al-t">' + esc(t('target_rate')) + '</label><input id="al-t" inputmode="decimal" dir="ltr"></div><div id="err"></div><button class="btn gold block" data-act="alertSave">' + esc(t('save')) + '</button>');
   },
   alertSave: async function () { try { await act('alertSet', { currency: val('al-c'), side: val('al-s'), target: val('al-t') }); closeModal(); toast(t('alert_saved')); } catch (e) { showErr(e); } },

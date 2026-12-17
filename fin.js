@@ -81,6 +81,8 @@ module.exports = function createFinance(ctx) {
     CREATE TABLE IF NOT EXISTS seq (name TEXT PRIMARY KEY, val INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS alerts (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, user_id TEXT NOT NULL,
       text TEXT NOT NULL, ref TEXT, read INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS reminders (id TEXT PRIMARY KEY, created_by TEXT NOT NULL, recipients TEXT NOT NULL, text TEXT NOT NULL,
+      due TEXT NOT NULL, sent_at TEXT, cancelled INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
   `);
 
   const P = (sql) => db.prepare(sql);
@@ -220,11 +222,36 @@ module.exports = function createFinance(ctx) {
     return jid;
   }
 
-  /* ---------- الأسعار والتحويل إلى الدولار ---------- */
-  function rateOf(c, branch) {
-    if (c === BASE) return { buy: 1, sell: 1 };
-    return (branch && q.rate.get(c, branch)) || q.rate.get(c, '*') || null;
+  /* ---------- العملات (تضيفها الإدارة وتوقفها) ---------- */
+  function currencyList() { return setting('currencies', KG.DEFAULT_CURRENCIES); }
+  KG.setCurrencies(currencyList());
+  for (const sql of ["ALTER TABLE comm_rules ADD COLUMN from_country TEXT NOT NULL DEFAULT '*'", 'ALTER TABLE transfers ADD COLUMN from_country TEXT']) {
+    try { db.exec(sql); } catch (e) { /* العمود موجود */ }
   }
+
+  /* الأسعار كانت مقابل الريال اليمني؛ صارت «كم وحدة من العملة مقابل 1 دولار». تحويل مرة واحدة */
+  if (setting('rate_basis', null) !== 'USD') {
+    const old = db.prepare('SELECT * FROM rates').all();
+    const usd = {}; for (const r of old) if (r.currency === 'USD') usd[r.branch] = r;
+    const conv = [];
+    for (const r of old) {
+      if (r.currency === 'USD') continue;
+      const u = usd[r.branch] || usd['*']; if (!u) continue;
+      conv.push([r.currency, r.branch, +(u.buy / r.sell).toPrecision(8), +(u.sell / r.buy).toPrecision(8), r.updated_by, r.updated_at]);
+    }
+    for (const b of Object.keys(usd)) conv.push(['YER', b, usd[b].buy, usd[b].sell, usd[b].updated_by, usd[b].updated_at]);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.exec('DELETE FROM rates');
+      for (const x of conv) q.putRate.run(...x);
+      setSetting('rate_basis', 'USD'); setSetting('rate_basis_since', now());
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+  }
+
+  /* ---------- الأسعار والتحويل إلى الدولار ---------- */
+  function rateRow(c, branch) { return (branch && q.rate.get(c, branch)) || q.rate.get(c, '*') || null; }
+  function rateOf(c, branch) { return KG.rateConv(c === 'USD' ? null : rateRow(c, branch), c); }
   function mid(c, branch) { const r = rateOf(c, branch); return r ? (r.buy + r.sell) / 2 : null; }
   function usdOf(minor, c) {
     if (c === 'USD') return minor / 100;
@@ -240,13 +267,17 @@ module.exports = function createFinance(ctx) {
 
   /* ---------- العمولات ---------- */
   function methodOf(payoutKind) { return payoutKind === 'bank' ? 'bank' : payoutKind === 'account' ? 'account' : 'cash'; }
-  function findRule(country, method, c, amount) {
+  /* الشريحة الأدق: دولة الإرسال ثم دولة الاستلام ثم طريقة التسليم */
+  function findRule(fromCountry, country, method, c, amount) {
+    const fc = fromCountry || '*';
     const rules = db.prepare('SELECT * FROM comm_rules WHERE currency = ?').all(c).filter((r) =>
-      (r.country === country || r.country === '*') && (r.method === method || r.method === '*') &&
+      (r.from_country === fc || r.from_country === '*') && (r.country === country || r.country === '*') && (r.method === method || r.method === '*') &&
       amount >= r.min_amt && (r.max_amt == null || amount <= r.max_amt));
-    rules.sort((a, b) => ((b.country !== '*') * 2 + (b.method !== '*')) - ((a.country !== '*') * 2 + (a.method !== '*')) || b.min_amt - a.min_amt);
+    const score = (r) => (r.from_country !== '*') * 4 + (r.country !== '*') * 2 + (r.method !== '*');
+    rules.sort((a, b) => score(b) - score(a) || b.min_amt - a.min_amt);
     return rules[0] || null;
   }
+  function countryOfBranch(b) { return KG.BRANCH_COUNTRY[b] || null; }
   function feeByRule(r, amount) { return Math.max(r.min_fee, r.fixed + Math.round(amount * r.pct / 100)); }
   function agentFee(agentId, c, amount) {
     const a = q.agent.get(agentId); if (!a) return 0;
@@ -367,7 +398,7 @@ module.exports = function createFinance(ctx) {
         const out = Math.floor(outMajor * Math.pow(10, KG.DEC[to]) + 1e-7);
         if (out <= 0) fail('المبلغ صغير جداً');
         const mf = mid(from, branch), mt = mid(to, branch);
-        const profitBase = mf && mt ? Math.round(toMajor(amount, from) * mf - toMajor(out, to) * mt) : null;
+        const profitBase = mf && mt ? Math.round((toMajor(amount, from) * mf - toMajor(out, to) * mt) * 100) : null; // سنتات دولار
         const holds = [];
         if (src === 'account') {
           const a = A.cust(cu.id, from);
@@ -375,7 +406,7 @@ module.exports = function createFinance(ctx) {
           holds.push({ a, amount });
         }
         return { branch, cash: src === 'cash' || dst === 'cash', needs: overLimit(amount, from) ? 'manager' : null, holds,
-          data: { customerId: cu ? cu.id : null, walkIn: str(p.walkIn, 80, 'اسم العميل'), from, to, amount, out, rate: Number(rate.toPrecision(10)), custom: p.customRate ? true : false, src, dst, profitBase },
+          data: { customerId: cu ? cu.id : null, walkIn: str(p.walkIn, 80, 'اسم العميل'), from, to, amount, out, rate: Number(rate.toPrecision(10)), custom: p.customRate ? true : false, src, dst, profitBase, profitCur: 'USD' },
           summary: 'مصارفة من ' + M(amount, from) + ' إلى ' + M(out, to) + (cu ? ' · ' + cu.name : '') };
       },
       exec(op, d) {
@@ -400,7 +431,9 @@ module.exports = function createFinance(ctx) {
         const c = cur(p.currency), amount = money(p.amount, c);
         const country = str(p.country, 40, 'الدولة', true);
         const payoutKind = ['branch', 'agent', 'account', 'bank'].includes(p.payoutKind) ? p.payoutKind : fail('اختر طريقة التسليم');
-        const d = { source, currency: c, amount, country, city: str(p.city, 60, 'المدينة'), payoutKind,
+        const agSelf = isAgent ? q.agent.get(uid) : null;
+        const fromCountry = str(p.fromCountry, 40, 'دولة الإرسال') || (agSelf && agSelf.country) || countryOfBranch(branchOf(uid)) || '*';
+        const d = { source, currency: c, amount, fromCountry, country, city: str(p.city, 60, 'المدينة'), payoutKind,
           purpose: str(p.purpose, 120, 'الغرض'), note: str(p.note, 500, 'ملاحظة'),
           benName: str(p.benName, 80, 'اسم المستفيد', true), benPhone: p.benPhone ? phoneNorm(p.benPhone) : '' };
         // المرسل
@@ -421,7 +454,7 @@ module.exports = function createFinance(ctx) {
         if (payoutKind === 'account') { const b = customerOk(p.benCustomerId); d.benCustomer = b.id; d.benName = b.name; d.benPhone = b.phone; }
         if (payoutKind === 'bank') d.benBank = str(p.benBank, 300, 'بيانات الحساب البنكي (الآيبان)', true);
         // العمولة
-        const rule = findRule(country, methodOf(payoutKind), c, amount);
+        const rule = findRule(fromCountry, country, methodOf(payoutKind), c, amount);
         const ruleFee = rule ? feeByRule(rule, amount) : null;
         let commission = ruleFee;
         if (p.commission !== undefined && p.commission !== null && p.commission !== '') {
@@ -429,7 +462,7 @@ module.exports = function createFinance(ctx) {
           if (ruleFee != null && given !== ruleFee && !KG.isManagerRole(r)) fail('العمولة محددة بجدول العمولات (' + M(ruleFee, c) + '). تعديلها للمدير فقط.');
           commission = given;
         }
-        if (commission == null) fail('لا توجد شريحة عمولة لهذه الدولة والمبلغ. اكتب العمولة يدوياً أو أضف الشريحة من «الأسعار والعمولات».');
+        if (commission == null) fail('لا توجد شريحة عمولة من ' + (fromCountry === '*' ? 'هذه الدولة' : fromCountry) + ' إلى ' + country + ' لهذا المبلغ. اكتب العمولة يدوياً أو أضف الشريحة من «الأسعار والعمولات».');
         d.commission = commission; d.ruleFee = ruleFee;
         const total = amount + commission;
         let branch, holds = [], needs = null, cash = false;
@@ -449,7 +482,7 @@ module.exports = function createFinance(ctx) {
         }
         if (payoutKind === 'agent') checkAgentCredit(d.payoutAgent, -(amount + agentFee(d.payoutAgent, c, amount)), c);
         return { branch, cash, needs, holds, data: d,
-          summary: 'حوالة ' + M(amount, c) + ' إلى ' + country + ' · ' + d.benName + ' (من ' + d.senderName + ')' };
+          summary: 'حوالة ' + M(amount, c) + (fromCountry !== '*' ? ' من ' + fromCountry : '') + ' إلى ' + country + ' · ' + d.benName + ' (من ' + d.senderName + ')' };
       },
       exec(op, d) {
         const no = 'KG-' + op.created_at.slice(2, 4) + op.created_at.slice(5, 7) + '-' + nextSeq('transfer', 10001);
@@ -463,11 +496,11 @@ module.exports = function createFinance(ctx) {
         const status = d.payoutKind === 'account' ? 'paid' : d.payoutKind === 'bank' ? 'processing' : 'ready';
         db.prepare(`INSERT INTO transfers (id, no, status, source_kind, source_branch, source_agent, sender_customer, sender_name, sender_phone,
           ben_name, ben_phone, ben_customer, ben_bank, country, city, payout_kind, payout_branch, payout_agent, amount, currency, commission,
-          purpose, note, code, created_by, created_at, op_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+          purpose, note, code, created_by, created_at, op_id, from_country) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
           id, no, status, d.source === 'cash' ? 'branch' : d.source, d.source === 'cash' ? op.branch : null, d.sourceAgent || null,
           d.senderCustomer || null, d.senderName, d.senderPhone || null, d.benName, d.benPhone || null, d.benCustomer || null, d.benBank || null,
           d.country, d.city || null, d.payoutKind, d.payoutBranch || null, d.payoutAgent || null, d.amount, d.currency, d.commission,
-          d.purpose || null, d.note || null, code, op.created_by, op.created_at, op.id);
+          d.purpose || null, d.note || null, code, op.created_by, op.created_at, op.id, d.fromCountry && d.fromCountry !== '*' ? d.fromCountry : null);
         const base = { uid: op.created_by, branch: op.branch, opId: op.id, approvedBy: op.approved_by, ref: 'transfer:' + no };
         const j1 = post(Object.assign({}, base, { memo: 'حوالة صادرة ' + no + ' إلى ' + d.country + ' · ' + d.benName,
           lines: [{ a: srcA, dr: total }, { a: A.transit(d.currency), cr: d.amount }, { a: A.comm(d.currency), cr: d.commission }] }));
@@ -896,7 +929,7 @@ module.exports = function createFinance(ctx) {
     rateSet(uid, p) {
       need(uid, 'rates');
       const c = cur(p.currency);
-      if (c === BASE) fail('الريال اليمني هو عملة الأساس، سعره 1');
+      if (c === 'USD') fail('الدولار عملة الأساس: اضبط سعر كل عملة مقابل 1 دولار');
       const branch = p.branch === '*' || !p.branch ? '*' : (CASH_BRANCHES.includes(p.branch) ? p.branch : fail('فرع غير صحيح'));
       const old = q.rate.get(c, branch);
       if (p.remove) {
@@ -907,7 +940,7 @@ module.exports = function createFinance(ctx) {
       }
       const buy = Number(String(p.buy).replace(/,/g, '')), sell = Number(String(p.sell).replace(/,/g, ''));
       if (!(buy > 0) || !(sell > 0) || !isFinite(buy) || !isFinite(sell)) fail('السعر غير صحيح');
-      if (sell < buy) fail('سعر البيع يجب أن يكون أعلى من سعر الشراء أو يساويه');
+      if (sell < buy) fail('سعر بيع الدولار يجب أن يكون أعلى من سعر شرائه أو يساويه');
       q.putRate.run(c, branch, buy, sell, uid, now());
       q.logRate.run(c, branch, old ? old.buy : null, old ? old.sell : null, buy, sell, uid, now());
       audit(uid, 'rate_set', c + '@' + branch, buy + ' / ' + sell);
@@ -919,7 +952,8 @@ module.exports = function createFinance(ctx) {
       need(uid, 'admin');
       const c = cur(p.currency);
       const id = p.id ? String(p.id) : rid();
-      const country = str(p.country, 40, 'الدولة') || '*';
+      const country = str(p.country, 40, 'دولة الاستلام') || '*';
+      const fromCountry = str(p.fromCountry, 40, 'دولة الإرسال') || '*';
       const method = ['cash', 'bank', 'account', '*'].includes(p.method) ? p.method : '*';
       const minAmt = money(p.minAmt || '0', c, 'من مبلغ', true);
       const maxAmt = p.maxAmt === '' || p.maxAmt == null ? null : money(p.maxAmt, c, 'إلى مبلغ');
@@ -927,11 +961,42 @@ module.exports = function createFinance(ctx) {
       const fixed = money(p.fixed || '0', c, 'المبلغ الثابت', true), minFee = money(p.minFee || '0', c, 'الحد الأدنى', true);
       const pct = Number(p.pct || 0);
       if (!(pct >= 0 && pct <= 50)) fail('النسبة بين 0 و50');
-      db.prepare('INSERT INTO comm_rules (id, country, method, currency, min_amt, max_amt, fixed, pct, min_fee) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET country = excluded.country, method = excluded.method, currency = excluded.currency, min_amt = excluded.min_amt, max_amt = excluded.max_amt, fixed = excluded.fixed, pct = excluded.pct, min_fee = excluded.min_fee')
-        .run(id, country, method, c, minAmt, maxAmt, fixed, pct, minFee);
-      audit(uid, 'comm_rule_save', id, country + ' ' + method + ' ' + c);
+      db.prepare('INSERT INTO comm_rules (id, from_country, country, method, currency, min_amt, max_amt, fixed, pct, min_fee) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET from_country = excluded.from_country, country = excluded.country, method = excluded.method, currency = excluded.currency, min_amt = excluded.min_amt, max_amt = excluded.max_amt, fixed = excluded.fixed, pct = excluded.pct, min_fee = excluded.min_fee')
+        .run(id, fromCountry, country, method, c, minAmt, maxAmt, fixed, pct, minFee);
+      audit(uid, 'comm_rule_save', id, fromCountry + ' ← ' + country + ' ' + method + ' ' + c);
       return { id };
     },
+    currencySave(uid, p) {
+      need(uid, 'admin');
+      const list = currencyList().map((x) => Object.assign({}, x));
+      const code = String(p.code || '').toUpperCase().trim();
+      if (!/^[A-Z]{3}$/.test(code)) fail('رمز العملة 3 أحرف إنجليزية، مثل OMR');
+      const i = list.findIndex((x) => x.code === code);
+      const used = !!(db.prepare('SELECT 1 FROM accounts WHERE currency = ? LIMIT 1').get(code) || db.prepare('SELECT 1 FROM transfers WHERE currency = ? LIMIT 1').get(code));
+      if (p.remove) {
+        if (code === 'USD') fail('الدولار عملة الأساس ولا يُحذف');
+        if (i < 0) fail('العملة غير موجودة');
+        const bal = db.prepare('SELECT a.name FROM accounts a JOIN lines l ON l.account_id = a.id WHERE a.currency = ? GROUP BY a.id HAVING SUM(l.debit) - SUM(l.credit) != 0 LIMIT 1').get(code);
+        if (bal) fail('لا يمكن إيقاف ' + code + ': فيها رصيد في «' + bal.name + '». صفّر الأرصدة أولاً.');
+        db.prepare('DELETE FROM rates WHERE currency = ?').run(code);
+        db.prepare('DELETE FROM comm_rules WHERE currency = ?').run(code);
+        if (used) list[i].active = false; else list.splice(i, 1);
+        audit(uid, 'currency_remove', code, used ? 'إيقاف (لها عمليات سابقة)' : 'حذف');
+      } else {
+        const name = str(p.name, 30, 'اسم العملة', true);
+        const dec = Number(p.dec);
+        if (![0, 1, 2, 3].includes(dec)) fail('الخانات العشرية من 0 إلى 3');
+        if (i >= 0) {
+          if (used && list[i].dec !== dec) fail('لا تُغيَّر الخانات العشرية لعملة لها عمليات');
+          Object.assign(list[i], { name, dec, active: true });
+        } else list.push({ code, name, dec, active: true });
+        audit(uid, 'currency_save', code, name);
+      }
+      setSetting('currencies', list);
+      KG.setCurrencies(list);
+      return {};
+    },
+
     commRuleDelete(uid, p) {
       need(uid, 'admin');
       db.prepare('DELETE FROM comm_rules WHERE id = ?').run(String(p.id || ''));
@@ -940,7 +1005,7 @@ module.exports = function createFinance(ctx) {
     },
     commQuote(uid, p) {
       const c = cur(p.currency), amount = money(p.amount, c);
-      const rule = findRule(str(p.country, 40) || '*', methodOf(p.payoutKind), c, amount);
+      const rule = findRule(str(p.fromCountry, 40) || countryOfBranch(branchOf(uid)) || '*', str(p.country, 40) || '*', methodOf(p.payoutKind), c, amount);
       return { quiet: true, fee: rule ? feeByRule(rule, amount) : null };
     },
 
@@ -1035,6 +1100,32 @@ module.exports = function createFinance(ctx) {
       need(uid, 'settle');
       if (openingLocked()) fail('أُقفلت الأرصدة الافتتاحية');
       db.prepare('DELETE FROM opening_drafts WHERE id = ?').run(String(p.id || ''));
+      return {};
+    },
+
+    /* تنبيه للفريق: نص يصل لأشخاص محددين في وقت محدد */
+    reminderCreate(uid, p) {
+      const allowed = KG.assignable(members, uid);
+      if (!allowed.length) fail('لا تملك صلاحية إرسال تنبيهات', 403);
+      const text = str(p.text, 500, 'نص التنبيه', true);
+      const to = [...new Set((Array.isArray(p.recipients) ? p.recipients : []).map(String))];
+      if (!to.length) fail('اختر من يصله التنبيه');
+      for (const r of to) if (!allowed.includes(r)) fail('لا يمكنك إرسال تنبيه إلى ' + label(r), 403);
+      let due = p.due ? new Date(p.due) : new Date();
+      if (isNaN(due.getTime())) fail('الوقت غير صحيح');
+      if (due.getTime() > Date.now() + 366 * 864e5) fail('الوقت بعيد جداً');
+      if (due.getTime() < Date.now()) due = new Date();
+      const id = rid();
+      db.prepare('INSERT INTO reminders (id, created_by, recipients, text, due, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(id, uid, JSON.stringify(to), text, due.toISOString(), now());
+      audit(uid, 'alert_create', id, to.map(label).join('، ') + ' · ' + due.toISOString());
+      deliverReminders();
+      return { id };
+    },
+    reminderCancel(uid, p) {
+      const r = db.prepare('SELECT * FROM reminders WHERE id = ?').get(String(p.id || ''));
+      if (!r || (r.created_by !== uid && role(uid) !== 'gm')) fail('غير موجود', 404);
+      if (r.sent_at) fail('وصل التنبيه بالفعل');
+      db.prepare('UPDATE reminders SET cancelled = 1 WHERE id = ?').run(r.id);
       return {};
     },
 
@@ -1140,8 +1231,11 @@ module.exports = function createFinance(ctx) {
     const can = (cap) => KG.can(members, uid, cap, delegates);
     const out = {
       settings: { approvalLimitUsd: setting('approval_limit_usd', 10000), rateDelegates: delegates, openingLocked: openingLocked(), base: BASE },
+      currencies: currencyList(),
       rates: db.prepare('SELECT currency, branch, buy, sell, updated_by AS updatedBy, updated_at AS updatedAt FROM rates').all(),
-      alerts: db.prepare('SELECT id, at, text, ref, read FROM alerts WHERE user_id = ? ORDER BY id DESC LIMIT 40').all(uid)
+      alerts: db.prepare('SELECT id, at, text, ref, read FROM alerts WHERE user_id = ? ORDER BY id DESC LIMIT 40').all(uid),
+      reminders: db.prepare("SELECT id, created_by AS createdBy, recipients, text, due, sent_at AS sentAt FROM reminders WHERE cancelled = 0 AND (created_by = ? OR ? = 'gm') AND (sent_at IS NULL OR sent_at >= ?) ORDER BY due LIMIT 50")
+        .all(uid, r, new Date(Date.now() - 7 * 864e5).toISOString()).map((x) => Object.assign(x, { recipients: J(x.recipients, []) }))
     };
     if (r === 'agent') {
       const ag = q.agent.get(uid);
@@ -1152,8 +1246,8 @@ module.exports = function createFinance(ctx) {
       out.commRules = db.prepare('SELECT * FROM comm_rules').all();
       return out;
     }
-    if (r === 'rep') return out;
-    out.commRules = db.prepare('SELECT * FROM comm_rules ORDER BY country, currency, min_amt').all();
+    if (r === 'rep') { out.commRules = db.prepare('SELECT * FROM comm_rules').all(); return out; }
+    out.commRules = db.prepare('SELECT * FROM comm_rules ORDER BY from_country, country, currency, min_amt').all();
     if (can('customers')) {
       const bals = balancesByOwner('customer');
       out.customers = db.prepare('SELECT * FROM customers ORDER BY name').all().map((c) => ({
@@ -1238,7 +1332,7 @@ module.exports = function createFinance(ctx) {
     const jargs = branch ? [branch] : [];
     const income = db.prepare(`SELECT a.kind, a.currency, SUM(l.credit) - SUM(l.debit) AS net FROM lines l JOIN journal j ON j.id = l.journal_id JOIN accounts a ON a.id = l.account_id
       WHERE a.kind IN ('comm', 'agentcomm', 'cashdiff', 'expense') AND j.at >= ? AND j.at < ?` + jb + ' GROUP BY a.kind, a.currency').all(from, to, ...jargs);
-    const fx = db.prepare(`SELECT COUNT(*) AS n, SUM(json_extract(data, '$.profitBase')) AS profit FROM ops WHERE kind = 'exchange' AND status = 'posted' AND decided_at >= ? AND decided_at < ?` + (branch ? ' AND branch = ?' : '')).get(from, to, ...jargs);
+    const fx = db.prepare(`SELECT COUNT(*) AS n, SUM(CASE WHEN json_extract(data, '$.profitCur') = 'USD' THEN json_extract(data, '$.profitBase') END) AS profit FROM ops WHERE kind = 'exchange' AND status = 'posted' AND decided_at >= ? AND decided_at < ?` + (branch ? ' AND branch = ?' : '')).get(from, to, ...jargs);
     const opsCount = db.prepare(`SELECT kind, status, COUNT(*) AS n FROM ops WHERE created_at >= ? AND created_at < ?` + (branch ? ' AND branch = ?' : '') + ' GROUP BY kind, status').all(from, to, ...jargs);
     const sessions = db.prepare(`SELECT * FROM cash_sessions WHERE closed_at IS NOT NULL AND closed_at >= ? AND closed_at < ?` + (branch ? ' AND branch = ?' : '') + ' ORDER BY closed_at DESC').all(from, to, ...jargs)
       .map(sessionView).filter((s) => s.close && Object.values(s.close).some((x) => x.diff !== 0));
@@ -1300,7 +1394,8 @@ module.exports = function createFinance(ctx) {
       return { rows: db.prepare('SELECT * FROM rate_log ORDER BY id DESC LIMIT 200').all() };
     }
     if (path === '/api/fin/rates30') {
-      return { rows: db.prepare('SELECT currency, branch, buy, sell, at FROM rate_log WHERE at >= ? AND buy IS NOT NULL ORDER BY id').all(new Date(Date.now() - 30 * 864e5).toISOString()) };
+      const since = [new Date(Date.now() - 30 * 864e5).toISOString(), setting('rate_basis_since', '')].sort().pop();
+      return { rows: db.prepare('SELECT currency, branch, buy, sell, at FROM rate_log WHERE at >= ? AND buy IS NOT NULL ORDER BY id').all(since) };
     }
     if (path === '/api/audit') {
       if (!can('admin')) fail('غير مسموح', 403);
@@ -1314,7 +1409,17 @@ module.exports = function createFinance(ctx) {
     return undefined;
   }
 
-  return { actions: wrapped, stateFor, get, hooks,
+  /* يرسل التنبيهات التي حان وقتها؛ يُستدعى كل نصف دقيقة. يعيد عدد ما أُرسل */
+  function deliverReminders() {
+    const due = db.prepare('SELECT * FROM reminders WHERE sent_at IS NULL AND cancelled = 0 AND due <= ?').all(new Date().toISOString());
+    for (const r of due) {
+      for (const u of J(r.recipients, [])) if (members[u] && members[u].active !== false) alertUser(u, '🔔 ' + r.text + ' — من ' + label(r.created_by), 'rem:' + r.id);
+      db.prepare('UPDATE reminders SET sent_at = ? WHERE id = ?').run(now(), r.id);
+    }
+    return due.length;
+  }
+
+  return { actions: wrapped, stateFor, get, hooks, tick: deliverReminders,
     internal: { post, A, balance, trial, KINDS, tx, submit, submitPlan, approve, reject, custAvail, held, rateOf, mid, usdOf, findRule, feeByRule, methodOf,
       transferView, statement, account, setting, setSetting, alertUser, alertRole, overLimit, nextSeq, customerOk, phoneNorm, q,
       afterFail: (f) => afterFail.push(f) } };

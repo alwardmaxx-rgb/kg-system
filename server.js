@@ -311,10 +311,12 @@ const actions = {
       country: str(p.country, 40, 'الدولة', true), amount,
       currency: KG.CURRENCIES.includes(p.currency) ? p.currency : 'USD',
       deadline: isoOrNull(p.deadline), note: str(p.note, 2000, 'التفاصيل'),
-      visibility: p.visibility === 'public' ? 'public' : 'private',
+      visibility: ['public', 'custom'].includes(p.visibility) ? p.visibility : 'private',
+      viewers: p.visibility === 'custom' ? [...new Set((Array.isArray(p.viewers) ? p.viewers : []).map(String))].filter((k) => k !== uid && members[k] && members[k].active !== false) : [],
       creator: uid, claimedBy: null, status: 'open', createdAt: now(), claimedAt: null, firstReplyAt: null,
       acceptedAt: null, doneAt: null, cancelReason: '', proof: '', seen: {}, replies: {}
     };
+    if (c.visibility === 'custom' && !c.viewers.length) fail('اختر من يرى الطلب');
     saveCard(c);
     audit(uid, 'create_card', c.id, c.country);
     return { id: c.id };
@@ -344,7 +346,12 @@ const actions = {
     if (c.creator !== uid && c.claimedBy !== uid && !mgr) fail('لا يمكنك الرد على هذا الطلب', 403);
     if (c.status === 'done' || c.status === 'cancelled') fail('الطلب مغلق');
     const at = now();
-    c.replies[rid()] = { at, by: uid, text: str(p.text, 2000, 'الرد', true) };
+    const files = (Array.isArray(p.files) ? p.files : []).slice(0, 5).map((f) => {
+      const m = capp.internal.fileMeta(f && f.id);
+      if (!m || m.uploaded_by !== uid || m.kind !== 'card') fail('المرفق غير صحيح');
+      return { id: m.id, name: m.name || 'ملف', mime: m.mime };
+    });
+    c.replies[rid()] = { at, by: uid, text: str(p.text, 2000, 'الرد', !files.length), files };
     if (c.claimedBy === uid && c.status === 'claimed') { c.status = 'replied'; if (!c.firstReplyAt) c.firstReplyAt = at; }
     saveCard(c);
   },
@@ -484,6 +491,16 @@ async function handle(req, res) {
     return send(res, 200, stateFor(uid));
   }
 
+  if (req.method === 'GET' && p.startsWith('/api/card-file/')) {
+    const uid = sessionUser(req);
+    if (!uid) return send(res, 401, { error: 'سجّل الدخول' });
+    const [cid, fid] = p.slice('/api/card-file/'.length).split('/');
+    let c; try { c = getCard(uid, cid); } catch (e) { return send(res, 404, { error: 'غير موجود' }); }
+    const ok = Object.values(c.replies || {}).some((r) => (r.files || []).some((f) => f.id === fid));
+    const f = ok ? capp.internal.readFile(fid) : null;
+    if (!f) return send(res, 404, { error: 'غير موجود' });
+    return send(res, 200, f.data, { 'Content-Type': f.meta.mime, 'Cache-Control': 'private, max-age=600', 'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'" });
+  }
   if (req.method === 'GET' && p.startsWith('/api/capp/file/')) {
     const uid = sessionUser(req);
     if (!uid) return send(res, 401, { error: 'سجّل الدخول' });
@@ -521,7 +538,14 @@ async function handle(req, res) {
   if (req.method === 'POST' && p.startsWith('/api/')) {
     // حماية من الطلبات المزوّرة من مواقع أخرى
     if (req.headers['x-kg'] !== '1' || !String(req.headers['content-type'] || '').startsWith('application/json')) return send(res, 403, { error: 'طلب مرفوض' });
-    const body = await readJson(req, p === '/api/capp/upload' ? 15 * 1024 * 1024 : undefined);
+    const body = await readJson(req, p === '/api/capp/upload' || p === '/api/upload' ? 15 * 1024 * 1024 : undefined);
+
+    if (p === '/api/upload') {
+      const uid = sessionUser(req);
+      if (!uid || !KG.roleOf(members, uid)) return send(res, 401, { error: 'انتهت الجلسة' });
+      const id = capp.internal.saveFile(body.dataUrl, { customerId: null, kind: 'card', name: body.name, by: uid, maxBytes: 10 * 1024 * 1024 });
+      return send(res, 200, { ok: true, fileId: id });
+    }
 
     if (p === '/api/capp/upload') {
       const uid = sessionUser(req);
@@ -604,6 +628,7 @@ function backup() {
 }
 setTimeout(backup, 60 * 1000);
 setInterval(backup, 24 * 3600 * 1000);
+setInterval(() => { try { if (fin.tick()) broadcast(); } catch (e) { console.error('reminders', e.message); } }, 30000);
 setInterval(() => q.pruneSessions.run(Date.now()), 3600 * 1000);
 
 if (require.main === module) {

@@ -19,6 +19,8 @@ function knownView(v) { return VIEWS.indexOf(v) >= 0 || !!EXT.views[v]; }
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function fmt(iso) { if (!iso) return '—'; return new Date(iso).toLocaleString('ar', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); }
 function fmtDur(ms) { if (ms == null || isNaN(ms)) return '—'; var m = Math.round(ms / 60000); if (m < 60) return m + ' د'; var h = Math.floor(m / 60), r = m % 60; if (h < 48) return h + ' س' + (r ? ' ' + r + ' د' : ''); return Math.round(h / 24) + ' يوم'; }
+/* في القوائم: الاسم مع اسم المستخدم والفرع حتى يُعرف الشخص حتى لو تشابهت الأسماء */
+function nmFull(id) { var m = S.members[id]; if (!m) return nm(id); return (m.label || m.username) + ' — ' + (m.username || ROLES[m.role] || '') + (m.branch ? ' · ' + m.branch : ''); }
 function nm(id) { if (!id) return '—'; if (String(id).indexOf('c:') === 0) return 'العميل عبر التطبيق'; if (id === 'system') return 'النظام'; var m = S.members[id]; return (m && (m.label || m.username)) || 'مستخدم'; }
 function me() { return S.members[S.uid] || null; }
 function role() { return KG.roleOf(S.members, S.uid); }
@@ -66,6 +68,7 @@ async function loadState() {
       else if (r.status === 401) { S.phase = 'login'; stopEvents(); }
       else if (r.ok) {
         S.phase = 'app'; S.uid = d.me; S.members = d.members; S.tasks = d.tasks; S.cards = d.cards; S.fin = d.fin || {}; S.capp = d.capp || null;
+        if (S.fin.currencies) KG.setCurrencies(S.fin.currencies);
         startEvents();
         EXT.afterLoad.forEach(function (f) { try { f(); } catch (e) { console.error(e); } });
       }
@@ -115,11 +118,35 @@ function render() {
   if (!nav.some(function (n) { return n[0] === S.view; })) S.view = 'home';
   var core = { home: renderHome, tasks: renderTasks, board: renderBoard, reports: renderReports, team: renderTeam };
   var body = (core[S.view] || EXT.views[S.view])();
+  var keep = S._lastView === S.view ? snapshot(root) : null; S._lastView = S.view;
   root.innerHTML = '<div class="app"><aside><div class="brand"><div class="mark" aria-hidden="true"></div><div><b>خلدون جميل</b><span>النظام الداخلي</span></div></div><nav aria-label="الأقسام">' +
     nav.map(function (n) { if (n[0] === '-') return '<div class="navsep">' + esc(n[1]) + '</div>'; return '<button data-act="view" data-v="' + n[0] + '" class="' + (S.view === n[0] ? 'on' : '') + '"><span>' + n[1] + '</span>' + (n[2] ? '<span class="badge">' + n[2] + '</span>' : '') + '</button>'; }).join('') +
     '</nav><div class="me"><div><b>' + esc(nm(S.uid)) + '</b><div class="muted small">' + esc(ROLES[r] || '') + (m.branch ? '، فرع ' + esc(m.branch) : '') + '</div></div>' +
     '<button class="btn sm" data-act="theme">' + (S.theme === 'light' ? 'الوضع الليلي' : 'الوضع الفاتح') + '</button><button class="btn sm" data-act="pwd">تغيير كلمة المرور</button><button class="btn sm" data-act="logout">تسجيل الخروج</button></div></aside><main>' +
     (S.offline ? '<div class="notice">انقطع الاتصال بالخادم. البيانات المعروضة قد لا تكون محدّثة، وستُحدَّث تلقائياً عند عودة الاتصال.</div>' : '') + body + '</main></div>';
+  if (keep) restore(root, keep);
+}
+/* التحديث التلقائي يعيد رسم الشاشة: نحفظ ما كتبه المستخدم في الحقول ومكان المؤشر والتمرير ثم نعيده */
+function snapshot(root) {
+  var main = root.querySelector('main'); if (!main) return null;
+  var vals = {};
+  Array.prototype.forEach.call(main.querySelectorAll('input[id], select[id], textarea[id]'), function (el) { vals[el.id] = el.type === 'checkbox' || el.type === 'radio' ? { c: el.checked } : { v: el.value }; });
+  var f = document.activeElement, fid = f && f.id && main.contains(f) ? f.id : null, sel = null;
+  try { if (fid && f.selectionStart != null) sel = [f.selectionStart, f.selectionEnd]; } catch (e) {}
+  return { vals: vals, fid: fid, sel: sel, y: window.scrollY, my: main.scrollTop };
+}
+function restore(root, k) {
+  var main = root.querySelector('main'); if (!main) return;
+  var changed = [];
+  Object.keys(k.vals).forEach(function (id) {
+    var el = document.getElementById(id); if (!el || !main.contains(el)) return;
+    var x = k.vals[id];
+    if ('c' in x) { if (el.checked !== x.c) { el.checked = x.c; changed.push(el); } }
+    else if (el.value !== x.v && (el.tagName !== 'SELECT' || Array.prototype.some.call(el.options, function (o) { return o.value === x.v; }))) { el.value = x.v; changed.push(el); }
+  });
+  changed.forEach(function (el) { EXT.onInput.forEach(function (f) { try { f({ target: el }); } catch (e) {} }); });
+  if (k.fid) { var f = document.getElementById(k.fid); if (f) { try { f.focus({ preventScroll: true }); if (k.sel) f.setSelectionRange(k.sel[0], k.sel[1]); } catch (e) {} } }
+  main.scrollTop = k.my; if (Math.abs(window.scrollY - k.y) > 2) window.scrollTo(0, k.y);
 }
 
 /* القمرية: نافذة صنعاء نصف الدائرية بزجاجها الملوّن، نفس رسم تطبيق العملاء */
@@ -266,7 +293,7 @@ function localInput(ms) { var d = new Date(Date.now() + ms); d.setSeconds(0, 0);
 
 function newTaskModal() {
   var a = KG.assignable(S.members, S.uid);
-  openModal(head('مهمة جديدة') + '<div class="field"><label for="t-title">العنوان</label><input id="t-title" maxlength="140"></div><div class="field"><label for="t-desc">الوصف</label><textarea id="t-desc" maxlength="2000"></textarea></div><div class="f2"><div class="field"><label for="t-as">الموظف المكلّف</label><select id="t-as">' + a.map(function (id) { return opt(id, nm(id) + (id === S.uid ? ' (أنا)' : ''), a.length === 1); }).join('') + '</select></div><div class="field"><label for="t-pr">الأولوية</label><select id="t-pr">' + opt('normal', 'عادية') + opt('high', 'مهمة') + opt('urgent', 'عاجلة') + '</select></div><div class="field"><label for="t-due">الموعد النهائي</label><input id="t-due" type="datetime-local" value="' + localInput(86400000) + '"></div></div><div class="small muted" id="t-appr"></div><div class="actions"><button class="btn gold" data-act="saveTask">إنشاء المهمة</button><button class="btn" data-act="close">إلغاء</button></div>');
+  openModal(head('مهمة جديدة') + '<div class="field"><label for="t-title">العنوان</label><input id="t-title" maxlength="140"></div><div class="field"><label for="t-desc">الوصف</label><textarea id="t-desc" maxlength="2000"></textarea></div><div class="f2"><div class="field"><label for="t-as">الموظف المكلّف</label><select id="t-as">' + a.map(function (id) { return opt(id, nmFull(id) + (id === S.uid ? ' (أنا)' : ''), a.length === 1); }).join('') + '</select></div><div class="field"><label for="t-pr">الأولوية</label><select id="t-pr">' + opt('normal', 'عادية') + opt('high', 'مهمة') + opt('urgent', 'عاجلة') + '</select></div><div class="field"><label for="t-due">الموعد النهائي</label><input id="t-due" type="datetime-local" value="' + localInput(86400000) + '"></div></div><div class="small muted" id="t-appr"></div><div class="actions"><button class="btn gold" data-act="saveTask">إنشاء المهمة</button><button class="btn" data-act="close">إلغاء</button></div>');
   updApprHint();
 }
 function updApprHint() { var s = document.getElementById('t-as'), h = document.getElementById('t-appr'); if (!s || !h) return; var ap = KG.approverFor(S.members, s.value, S.uid); h.textContent = ap ? 'يؤكدها عند الإنجاز: ' + nm(ap) : 'لا يوجد معتمد لهذه المهمة، فتُغلق عند ضغط «تم».'; }
@@ -291,7 +318,7 @@ function taskModal(id) {
 }
 
 function newCardModal() {
-  openModal(head('طلب داخلي جديد') + '<div class="f2"><div class="field"><label for="c-type">النوع</label><select id="c-type">' + Object.keys(CARD_TYPES).map(function (k) { return opt(k, CARD_TYPES[k]); }).join('') + '</select></div><div class="field"><label for="c-country">الدولة</label><input id="c-country" list="countries" placeholder="مثلاً ألمانيا"><datalist id="countries">' + COUNTRIES.map(function (c) { return '<option value="' + esc(c) + '">'; }).join('') + '</datalist></div><div class="field"><label for="c-amt">المبلغ</label><input id="c-amt" inputmode="decimal" dir="ltr"></div><div class="field"><label for="c-cur">العملة</label><select id="c-cur">' + CURRENCIES.map(function (c) { return opt(c, c, c === 'USD'); }).join('') + '</select></div><div class="field"><label for="c-dl">المهلة حتى</label><input id="c-dl" type="datetime-local" value="' + localInput(2 * 3600000) + '"></div><div class="field"><label for="c-vis">من يرى الطلب</label><select id="c-vis">' + opt('private', 'خاص: أنا والمختص والمدراء', true) + opt('public', 'عام: كل الموظفين') + '</select></div></div><div class="field"><label for="c-note">التفاصيل</label><textarea id="c-note" maxlength="2000" placeholder="مثلاً: عميل يريد إرسال المبلغ خلال ساعتين"></textarea></div><div class="small muted" id="c-route"></div><div class="actions"><button class="btn gold" data-act="saveCard">إرسال الطلب</button><button class="btn" data-act="close">إلغاء</button></div>');
+  openModal(head('طلب داخلي جديد') + '<div class="f2"><div class="field"><label for="c-type">النوع</label><select id="c-type">' + Object.keys(CARD_TYPES).map(function (k) { return opt(k, CARD_TYPES[k]); }).join('') + '</select></div><div class="field"><label for="c-country">الدولة</label><input id="c-country" list="countries" placeholder="مثلاً ألمانيا"><datalist id="countries">' + COUNTRIES.map(function (c) { return '<option value="' + esc(c) + '">'; }).join('') + '</datalist></div><div class="field"><label for="c-amt">المبلغ</label><input id="c-amt" inputmode="decimal" dir="ltr"></div><div class="field"><label for="c-cur">العملة</label><select id="c-cur">' + CURRENCIES.map(function (c) { return opt(c, c, c === 'USD'); }).join('') + '</select></div><div class="field"><label for="c-dl">المهلة حتى</label><input id="c-dl" type="datetime-local" value="' + localInput(2 * 3600000) + '"></div><div class="field"><label for="c-vis">من يرى الطلب</label><select id="c-vis">' + opt('private', 'خاص: أنا والمختص والمدراء', true) + opt('public', 'عام: كل الموظفين') + opt('custom', 'أشخاص أحددهم') + '</select></div></div><div class="field" id="c-viewers-box" hidden><label>اختر من يرى الطلب ويستطيع استلامه والرد عليه</label><div class="chips">' + activeMembers().filter(function (k) { return k !== S.uid; }).map(function (k) { return '<label class="chip"><input type="checkbox" class="sr cview" value="' + esc(k) + '">' + esc(nmFull(k)) + '</label>'; }).join('') + '</div></div><div class="field"><label for="c-note">التفاصيل</label><textarea id="c-note" maxlength="2000" placeholder="مثلاً: عميل يريد إرسال المبلغ خلال ساعتين"></textarea></div><div class="small muted" id="c-route"></div><div class="actions"><button class="btn gold" data-act="saveCard">إرسال الطلب</button><button class="btn" data-act="close">إلغاء</button></div>');
 }
 function updRoute() { var el = document.getElementById('c-route'), c = document.getElementById('c-country'); if (!el || !c) return; var v = c.value.trim(); if (!v) { el.textContent = ''; return; } var who = activeMembers().filter(function (k) { return k !== S.uid && (S.members[k].specialties || []).indexOf(v) >= 0; }); el.textContent = who.length ? 'يصل إلى: ' + who.map(nm).join('، ') + ' (والمدراء)' : 'لا يوجد مختص مسجّل لهذه الدولة بعد، سيراه المدراء فقط.'; }
 
@@ -307,14 +334,23 @@ function cardModal(id) {
   var reps = vals(c.replies).sort(function (a, b) { return a.at < b.at ? -1 : 1; });
   var seen = Object.keys(c.seen || {});
   return head(esc(CARD_TYPES[c.type] || 'طلب') + ' · ' + esc(c.country)) +
-    '<div class="row">' + st(CARD_ST, s) + '<span class="st s-mute">' + (c.visibility === 'public' ? 'عام' : 'خاص') + '</span></div>' +
+    '<div class="row">' + st(CARD_ST, s) + '<span class="st s-mute">' + (c.visibility === 'public' ? 'عام' : c.visibility === 'custom' ? 'يراه: ' + esc((c.viewers || []).map(nm).join('، ')) : 'خاص') + '</span></div>' +
     '<div class="facts"><div><span>المبلغ</span><b dir="ltr">' + (c.amount != null ? esc(Number(c.amount).toLocaleString('en')) + ' ' + esc(c.currency) : '—') + '</b></div><div><span>المرسل</span><b>' + esc(nm(c.creator)) + '</b></div><div><span>المختص</span><b>' + esc(c.claimedBy ? nm(c.claimedBy) : 'لم يُستلم') + '</b></div><div><span>المهلة</span><b>' + fmt(c.deadline) + '</b></div><div><span>أول رد بعد</span><b>' + (c.firstReplyAt ? fmtDur(new Date(c.firstReplyAt) - new Date(c.createdAt)) : '—') + '</b></div></div>' +
     (c.note ? '<div class="msg"><div class="h"><b>' + esc(nm(c.creator)) + '</b><span>' + fmt(c.createdAt) + '</span></div><p>' + esc(c.note) + '</p></div>' : '') +
-    '<div class="thread">' + reps.map(function (r) { return '<div class="msg"><div class="h"><b style="color:' + (r.by === c.creator ? 'var(--info)' : 'var(--gold)') + '">' + esc(nm(r.by)) + '</b><span>' + fmt(r.at) + '</span></div><p>' + esc(r.text) + '</p></div>'; }).join('') + '</div>' +
+    '<div class="thread">' + reps.map(function (r) { return '<div class="msg"><div class="h"><b style="color:' + (r.by === c.creator ? 'var(--info)' : 'var(--gold)') + '">' + esc(nm(r.by)) + '</b><span>' + fmt(r.at) + '</span></div>' + (r.text ? '<p>' + esc(r.text) + '</p>' : '') + replyFiles(c.id, r.files) + '</p></div>'; }).join('') + '</div>' +
     (c.cancelReason ? '<div class="err">سبب الإلغاء: ' + esc(c.cancelReason) + '</div>' : '') + (c.proof ? '<div class="msg"><div class="h"><span>إثبات التنفيذ</span><span>' + fmt(c.doneAt) + '</span></div><p>' + esc(c.proof) + '</p></div>' : '') +
     '<div class="small muted">' + (seen.length ? 'شاهده: ' + seen.map(function (i) { return esc(nm(i)) + ' (' + fmt(c.seen[i]) + ')'; }).join('، ') : 'لم يشاهده أي مختص بعد') + '</div>' +
-    (canReply ? '<div class="field"><label for="c-rep">رد في نفس الطلب</label><textarea id="c-rep" maxlength="2000" placeholder="' + (isH ? 'بيانات الحساب، السعر، العمولة، المدة' : 'اكتب ردك') + '"></textarea></div>' : '') +
+    (canReply ? '<div class="field"><label for="c-rep">رد في نفس الطلب</label><textarea id="c-rep" maxlength="2000" placeholder="' + (isH ? 'بيانات الحساب، السعر، العمولة، المدة' : 'اكتب ردك') + '"></textarea>' +
+      '<div class="row small" style="margin-top:6px"><label class="btn sm" for="c-file" style="cursor:pointer">📎 إرفاق صورة أو ملف PDF</label><input id="c-file" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" multiple hidden>' +
+      ((S.modal.files || []).map(function (f, i) { return '<span class="chip on">' + esc(f.name) + ' <button type="button" class="link" data-act="cFileDel" data-i="' + i + '" aria-label="إزالة">×</button></span>'; }).join('')) + (S.modal.uploading ? '<span class="muted">جارٍ الرفع…</span>' : '') + '</div></div>' : '') +
     '<div class="actions">' + (canReply ? '<button class="btn ghost" data-act="cReply">إرسال الرد</button>' : '') + acts.join('') + '</div>';
+}
+function replyFiles(cid, files) {
+  if (!files || !files.length) return '';
+  return '<div class="row" style="flex-wrap:wrap;gap:8px;margin-top:6px">' + files.map(function (f) {
+    var u = '/api/card-file/' + encodeURIComponent(cid) + '/' + encodeURIComponent(f.id);
+    return f.mime.indexOf('image/') === 0 ? '<a href="' + u + '" target="_blank" rel="noopener"><img src="' + u + '" alt="' + esc(f.name) + '" style="max-width:160px;max-height:120px;border-radius:8px;border:1px solid var(--line)"></a>' : '<a class="btn sm" href="' + u + '" target="_blank" rel="noopener">📄 ' + esc(f.name) + '</a>';
+  }).join('') + '</div>';
 }
 
 function memberModal(id) {
@@ -322,8 +358,8 @@ function memberModal(id) {
   var mgrs = activeMembers().filter(function (k) { return k !== id && KG.isManagerRole(S.members[k].role); });
   S.modal = { type: 'member', id: id, specs: (m.specialties || []).slice() };
   openModal(head(id ? 'تعديل: ' + esc(nm(id)) : 'إضافة مستخدم') +
-    '<div class="f2"><div class="field"><label for="m-label">الاسم المعروض</label><input id="m-label" maxlength="60" value="' + esc(m.label || '') + '"></div><div class="field"><label for="m-user">اسم المستخدم (إنجليزي)</label><input id="m-user" dir="ltr" maxlength="40" value="' + esc(m.username || '') + '" autocomplete="off"></div><div class="field"><label for="m-pass">' + (id ? 'كلمة مرور جديدة (اتركها فارغة لعدم التغيير)' : 'كلمة مرور مؤقتة (8 أحرف على الأقل)') + '</label><input id="m-pass" type="text" dir="ltr" autocomplete="new-password"></div>' +
-    '<div class="field"><label for="m-role">الدور</label><select id="m-role">' + Object.keys(ROLES).map(function (k) { return opt(k, ROLES[k], m.role === k); }).join('') + '</select></div><div class="field"><label for="m-branch">الفرع</label><select id="m-branch">' + BRANCHES.map(function (b) { return opt(b, b, m.branch === b); }).join('') + '</select></div><div class="field"><label for="m-mgr">المدير المباشر (يؤكد مهامه)</label><select id="m-mgr">' + opt('', 'بدون', !m.managerId) + mgrs.map(function (k) { return opt(k, nm(k), m.managerId === k); }).join('') + '</select></div></div>' +
+    '<div class="f2"><div class="field"><label for="m-label">الاسم الكامل (مثل: أحمد علي، وليس المسمى الوظيفي)</label><input id="m-label" maxlength="60" value="' + esc(m.label || '') + '"></div><div class="field"><label for="m-user">اسم المستخدم (إنجليزي)</label><input id="m-user" dir="ltr" maxlength="40" value="' + esc(m.username || '') + '" autocomplete="off"></div><div class="field"><label for="m-pass">' + (id ? 'كلمة مرور جديدة (اتركها فارغة لعدم التغيير)' : 'كلمة مرور مؤقتة (8 أحرف على الأقل)') + '</label><input id="m-pass" type="text" dir="ltr" autocomplete="new-password"></div>' +
+    '<div class="field"><label for="m-role">الدور</label><select id="m-role">' + Object.keys(ROLES).map(function (k) { return opt(k, ROLES[k], m.role === k); }).join('') + '</select></div><div class="field"><label for="m-branch">الفرع</label><select id="m-branch">' + BRANCHES.map(function (b) { return opt(b, b, m.branch === b); }).join('') + '</select></div><div class="field"><label for="m-mgr">المدير المباشر (يؤكد مهامه)</label><select id="m-mgr">' + opt('', 'بدون', !m.managerId) + mgrs.map(function (k) { return opt(k, nmFull(k), m.managerId === k); }).join('') + '</select></div></div>' +
     '<div class="field"><label>التخصصات (الدول التي تصله طلباتها)</label><div class="chips" id="m-specs">' + specChips() + '</div><div class="row"><label for="m-newspec" class="sr">دولة أخرى</label><input id="m-newspec" placeholder="دولة أخرى" class="sp" style="min-height:40px;border-radius:10px;border:1px solid var(--line);background:var(--bg);padding:0 12px"><button class="btn sm" data-act="addSpec">إضافة</button></div></div>' +
     '<label class="row"><input type="checkbox" id="m-active"' + (m.active !== false ? ' checked' : '') + ' style="width:20px;height:20px"> حساب نشط (الإيقاف يُخرجه فوراً من كل الأجهزة)</label>' +
     '<div class="actions"><button class="btn gold" data-act="saveMember">حفظ</button><button class="btn" data-act="close">إلغاء</button></div>');
@@ -378,10 +414,11 @@ var A = {
   tReturn: function () { var id = S.modal.id; askText('إرجاع المهمة', 'سبب الإرجاع (يصل للموظف)', function (v) { act('taskReturn', { id: id, reason: v }, 'أُرجعت المهمة'); }); },
   tComment: function () { var v = val('t-cm'); if (!v) return; act('taskComment', { id: S.modal.id, text: v }).then(function () { var i = document.getElementById('t-cm'); if (i) i.value = ''; }, function () {}); },
   newCard: function () { S.modal = { type: 'newCard' }; newCardModal(); },
-  saveCard: function () { var amt = val('c-amt').replace(/[,\s]/g, ''); act('createCard', { type: val('c-type'), country: val('c-country'), amount: amt === '' ? null : amt, currency: val('c-cur'), deadline: localToIso(val('c-dl')), note: val('c-note'), visibility: val('c-vis') }, 'أُرسل الطلب').then(closeModal, function () {}); },
+  saveCard: function () { var amt = val('c-amt').replace(/[,\s]/g, ''); act('createCard', { type: val('c-type'), country: val('c-country'), amount: amt === '' ? null : amt, currency: val('c-cur'), deadline: localToIso(val('c-dl')), note: val('c-note'), visibility: val('c-vis'), viewers: Array.prototype.map.call(document.querySelectorAll('.cview:checked'), function (i) { return i.value; }) }, 'أُرسل الطلب').then(closeModal, function () {}); },
   openCard: function (el) { var id = el.dataset.id; S.modal = { type: 'card', id: id }; openModal(cardModal(id)); var c = cardById(id); if (c && c.creator !== S.uid && !(c.seen || {})[S.uid]) post('/api/action', { type: 'cardSeen', payload: { id: id } }).catch(function () {}); },
   cClaim: function () { act('cardClaim', { id: S.modal.id }, 'الطلب الآن باسمك'); },
-  cReply: function () { var v = val('c-rep'); if (!v) return; act('cardReply', { id: S.modal.id, text: v }).then(function () { var i = document.getElementById('c-rep'); if (i) i.value = ''; }, function () {}); },
+  cReply: function () { var v = val('c-rep'), fs = S.modal.files || []; if (!v && !fs.length) return; if (S.modal.uploading) { toast('انتظر انتهاء رفع المرفق'); return; } act('cardReply', { id: S.modal.id, text: v, files: fs }).then(function () { S.modal.files = []; var i = document.getElementById('c-rep'); if (i) i.value = ''; refreshModal(); }, function () {}); },
+  cFileDel: function (el) { S.modal.files.splice(Number(el.dataset.i), 1); refreshModal(); },
   cAccept: function () { act('cardAccept', { id: S.modal.id }, 'قُبل العرض'); },
   cDone: function () { var id = S.modal.id; askText('تم التنفيذ', 'إثبات التنفيذ (رقم الحوالة أو الإيصال)', function (v) { act('cardDone', { id: id, proof: v }, 'أُغلق الطلب'); }); },
   cCancel: function () { var id = S.modal.id; askText('إلغاء الطلب', 'سبب الإلغاء', function (v) { act('cardCancel', { id: id, reason: v }, 'أُلغي الطلب'); }); },
@@ -394,7 +431,22 @@ var A = {
 };
 
 document.addEventListener('click', function (ev) { var el = ev.target.closest('[data-act]'); if (!el) return; var f = A[el.dataset.act]; if (f) { if (el.dataset.act !== 'scrim') ev.preventDefault(); f(el, ev); } });
-document.addEventListener('change', function (ev) { if (ev.target.id === 't-as') updApprHint(); EXT.onChange.forEach(function (f) { f(ev); }); });
+function upErr(m) { return { bad_file_type: 'نوع الملف غير مدعوم: صور (JPG أو PNG) أو PDF فقط', file_too_big: 'الملف أكبر من 10 ميجا', bad_file: 'تعذّرت قراءة الملف' }[m] || m; }
+function uploadCardFiles(input) {
+  var list = Array.prototype.slice.call(input.files || [], 0, 5); input.value = '';
+  if (!list.length || !S.modal) return;
+  S.modal.files = S.modal.files || []; S.modal.uploading = (S.modal.uploading || 0) + list.length; refreshModal();
+  list.forEach(function (file) {
+    var rd = new FileReader();
+    rd.onload = function () {
+      post('/api/upload', { dataUrl: rd.result, name: file.name }).then(function (r) { if (S.modal) S.modal.files.push({ id: r.fileId, name: file.name }); }, function (e) { toast(upErr(e.message)); })
+        .then(function () { if (S.modal) { S.modal.uploading--; refreshModal(); } });
+    };
+    rd.onerror = function () { toast('تعذّرت قراءة الملف'); if (S.modal) { S.modal.uploading--; refreshModal(); } };
+    rd.readAsDataURL(file);
+  });
+}
+document.addEventListener('change', function (ev) { if (ev.target.id === 'c-file') return uploadCardFiles(ev.target); if (ev.target.id === 'c-vis') { var bx = document.getElementById('c-viewers-box'); if (bx) bx.hidden = ev.target.value !== 'custom'; } if (ev.target.classList && ev.target.classList.contains('cview')) ev.target.parentNode.classList.toggle('on', ev.target.checked); if (ev.target.id === 't-as') updApprHint(); EXT.onChange.forEach(function (f) { f(ev); }); });
 document.addEventListener('input', function (ev) { if (ev.target.id === 'c-country') updRoute(); EXT.onInput.forEach(function (f) { f(ev); }); });
 document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && !document.getElementById('ask')) closeModal(); if (ev.key === 'Enter' && ev.target.id === 't-cm') { ev.preventDefault(); A.tComment(); } });
 document.addEventListener('submit', async function (ev) {
@@ -412,7 +464,7 @@ setInterval(function () { if (S.phase === 'app' && !S.modal) render(); }, 60000)
 
 window.KGApp = { S: S, EXT: EXT, A: A, esc: esc, fmt: fmt, fmtDur: fmtDur, nm: nm, me: me, role: role, isGM: isGM, isMgr: isMgr, toast: toast, st: st,
   pills: pills, act: act, post: post, loadState: loadState, render: render, openModal: openModal, closeModal: closeModal, refreshModal: refreshModal,
-  head: head, opt: opt, val: val, askText: askText, localInput: localInput, localToIso: localToIso, kpi: kpi, vals: vals, activeMembers: activeMembers, COUNTRIES: COUNTRIES };
+  head: head, opt: opt, nmFull: nmFull, val: val, askText: askText, localInput: localInput, localToIso: localToIso, kpi: kpi, vals: vals, activeMembers: activeMembers, COUNTRIES: COUNTRIES };
 document.addEventListener('DOMContentLoaded', function () {
   if (knownView(location.hash.slice(1))) S.view = location.hash.slice(1);
   loadState();

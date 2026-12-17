@@ -24,9 +24,9 @@ server.listen(PORT,'0.0.0.0',async()=>{try{
  const mS=await mk('mgrs','مدير صنعاء','manager','صنعاء'); const eS=await mk('emps','موظف أ','employee','صنعاء',mS,['ألمانيا']);
  const mI=await mk('mgri','مدير إسطنبول','manager','إسطنبول'); const eI=await mk('empi','موظف ب','employee','إسطنبول',mI,['تركيا']);
  await mk('acc','المحاسب','accountant','صنعاء'); const ag=await mk('agt','وكيل أكساراي','agent','خارجي',null,['تركيا']); const ag2=await mk('agm','وكيل موسكو','agent','خارجي',null,['روسيا']);
- for(const [c,b,s] of [['USD',530,535],['SAR',140,141.5],['RUB',5.6,6],['TRY',14.8,15.6],['EUR',575,582]]) await gm.act('rateSet',{currency:c,branch:'*',buy:b,sell:s});
- await gm.act('rateSet',{currency:'USD',branch:'*',buy:531,sell:536});
- await gm.act('rateSet',{currency:'USD',branch:'موسكو',buy:528,sell:538});
+ for(const [c,b,s] of [['YER',530,535],['SAR',3.75,3.77],['RUB',88,90],['TRY',41,41.6],['EUR',0.92,0.935],['AED',3.67,3.68]]) await gm.act('rateSet',{currency:c,branch:'*',buy:b,sell:s});
+ await gm.act('rateSet',{currency:'YER',branch:'*',buy:531,sell:536});
+ await gm.act('rateSet',{currency:'YER',branch:'موسكو',buy:528,sell:538});
  await gm.act('commRuleSave',{country:'تركيا',method:'cash',currency:'USD',minAmt:'0',maxAmt:'1000',fixed:'15',pct:0,minFee:'0'});
  await gm.act('commRuleSave',{country:'تركيا',method:'cash',currency:'USD',minAmt:'1000.01',maxAmt:'',fixed:'0',pct:1.5,minFee:'20'});
  await gm.act('commRuleSave',{country:'*',method:'*',currency:'USD',minAmt:'0',maxAmt:'',fixed:'5',pct:2,minFee:'10'});

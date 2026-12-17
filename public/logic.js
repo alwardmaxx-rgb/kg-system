@@ -74,6 +74,7 @@
     var r = roleOf(members, uid);
     if (!r || c.creator === uid) return false;
     if (isManagerRole(r)) return true;
+    if (c.visibility === 'custom' && (c.viewers || []).indexOf(uid) >= 0) return true;
     return specsOf(members, uid).indexOf(c.country) >= 0;
   }
 
@@ -85,14 +86,42 @@
     var spec = specsOf(members, uid).indexOf(c.country) >= 0;
     if (spec && !c.claimedBy) return true;
     if (r !== 'agent' && c.visibility === 'public') return true;
+    if (c.visibility === 'custom' && (c.viewers || []).indexOf(uid) >= 0) return true;
     return false;
   }
 
   /* ---------- المال: المبالغ أعداد صحيحة بأصغر وحدة للعملة ---------- */
   var DEC = { USD: 2, EUR: 2, SAR: 2, YER: 0, RUB: 2, TRY: 2, AED: 2 };
-  var BASE = 'YER'; // الأسعار تُضبط مقابل الريال اليمني كما في لوحة التصميم
+  // الأسعار تُضبط مقابل الدولار: لكل عملة كم وحدة منها تساوي 1 دولار (شراء الدولار وبيعه)
+  var BASE = 'USD';
   var CUR_NAMES = { USD: 'دولار أمريكي', EUR: 'يورو', SAR: 'ريال سعودي', YER: 'ريال يمني', RUB: 'روبل روسي', TRY: 'ليرة تركية', AED: 'درهم إماراتي' };
+  var DEFAULT_CURRENCIES = CURRENCIES.map(function (c) { return { code: c, name: CUR_NAMES[c], dec: DEC[c], active: true }; });
+
+  /* قائمة العملات قابلة للتعديل من الإدارة: تُحدَّث المصفوفات نفسها حتى يراها كل من يستخدمها */
+  function setCurrencies(list) {
+    if (!list || !list.length) return;
+    CURRENCIES.length = 0;
+    list.forEach(function (c) {
+      DEC[c.code] = c.dec; CUR_NAMES[c.code] = c.name;
+      if (c.active !== false) CURRENCIES.push(c.code);
+    });
+    if (CURRENCIES.indexOf('USD') < 0) CURRENCIES.unshift('USD');
+  }
+
+  /* السعر المحفوظ: كم وحدة من العملة مقابل 1 دولار (buy = نشتري الدولار، sell = نبيع الدولار)
+     ويُحوَّل هنا إلى قيمة الوحدة الواحدة بالدولار: ما ندفعه حين نشتريها (buy) وما نأخذه حين نبيعها (sell) */
+  function rateConv(row, code) {
+    if (code === 'USD') return { buy: 1, sell: 1 };
+    if (!row || !(row.buy > 0) || !(row.sell > 0)) return null;
+    return { buy: 1 / row.sell, sell: 1 / row.buy };
+  }
+  /* سعر التحويل من عملة إلى أخرى بأسعار الصرف المعتمدة */
+  function crossRate(rowFrom, from, rowTo, to) {
+    var rf = rateConv(rowFrom, from), rt = rateConv(rowTo, to);
+    return rf && rt ? rf.buy / rt.sell : null;
+  }
   var CASH_BRANCHES = ['صنعاء', 'موسكو', 'إسطنبول'];
+  var BRANCH_COUNTRY = { 'صنعاء': 'اليمن', 'موسكو': 'روسيا', 'إسطنبول': 'تركيا' };
 
   /* يحوّل نصاً مثل "1,250.5" إلى 125050 سنتاً بدون أي عملية عشرية، أو null إن كان غير صحيح */
   function toMinor(v, cur) {
@@ -139,7 +168,8 @@
     activeIds: activeIds, roleOf: roleOf, teamOf: teamOf, isManagerRole: isManagerRole,
     assignable: assignable, approverFor: approverFor, canSeeTask: canSeeTask,
     cardStatus: cardStatus, canHandle: canHandle, canSeeCard: canSeeCard, specsOf: specsOf,
-    DEC: DEC, BASE: BASE, CUR_NAMES: CUR_NAMES, CASH_BRANCHES: CASH_BRANCHES,
+    DEC: DEC, BASE: BASE, CUR_NAMES: CUR_NAMES, CASH_BRANCHES: CASH_BRANCHES, DEFAULT_CURRENCIES: DEFAULT_CURRENCIES,
+    setCurrencies: setCurrencies, rateConv: rateConv, crossRate: crossRate, BRANCH_COUNTRY: BRANCH_COUNTRY,
     toMinor: toMinor, fmtMoney: fmtMoney, toMajor: toMajor, can: can
   };
 });

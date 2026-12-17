@@ -387,9 +387,10 @@ module.exports = function createCustomerApp(ctx) {
     const c = cfg();
     const rates = P('SELECT currency, branch, buy, sell, updated_at AS updatedAt FROM rates').all();
     return {
-      rates, base: KG.BASE,
-      history: P('SELECT currency, buy, sell, at FROM rate_log WHERE branch = ? AND buy IS NOT NULL AND at >= ? ORDER BY id').all('*', new Date(Date.now() - 30 * 864e5).toISOString()),
-      commRules: P('SELECT country, method, currency, min_amt, max_amt, fixed, pct, min_fee FROM comm_rules').all(),
+      rates, base: KG.BASE, currencies: F.setting('currencies', KG.DEFAULT_CURRENCIES),
+      history: P('SELECT currency, buy, sell, at FROM rate_log WHERE branch = ? AND buy IS NOT NULL AND at >= ? ORDER BY id').all('*', [new Date(Date.now() - 30 * 864e5).toISOString(), F.setting('rate_basis_since', '')].sort().pop()),
+      commRules: P('SELECT from_country, country, method, currency, min_amt, max_amt, fixed, pct, min_fee FROM comm_rules').all(),
+      branchCountry: KG.BRANCH_COUNTRY,
       branches: CASH_BRANCHES.map((b) => Object.assign({ name: b, openNow: branchOpen(b) }, c.branches[b] || {})),
       agents: P('SELECT a.id, a.country, a.city, a.address, a.phone, a.hours FROM agents a WHERE a.active = 1').all().filter((a) => members[a.id] && members[a.id].active !== false)
         .map((a) => Object.assign({}, a, { name: members[a.id].label })),
@@ -488,7 +489,7 @@ module.exports = function createCustomerApp(ctx) {
       if (payoutKind === 'branch') { if (!CASH_BRANCHES.includes(p.payoutBranch)) fail('bad_branch'); d.payoutBranch = p.payoutBranch; }
       if (payoutKind === 'agent') { const ag = P('SELECT * FROM agents WHERE id = ? AND active = 1').get(String(p.payoutAgent || '')); if (!ag) fail('bad_agent'); d.payoutAgent = ag.id; }
       if (payoutKind === 'bank') { d.benBank = str(p.benBank || ben.bank, 300, 'bank', true); }
-      const rule = F.findRule(country, F.methodOf(payoutKind), cur, amount);
+      const rule = F.findRule(KG.BRANCH_COUNTRY[c.branch] || '*', country, F.methodOf(payoutKind), cur, amount);
       if (!rule) fail('no_fee_rule');
       d.fee = F.feeByRule(rule, amount);
       const source = p.source === 'balance' ? 'balance' : 'cash';
@@ -621,7 +622,7 @@ module.exports = function createCustomerApp(ctx) {
       const c = CURRENCIES.includes(p.currency) && p.currency !== KG.BASE ? p.currency : fail('bad_currency');
       const target = Number(p.target); if (!(target > 0)) fail('bad_amount');
       const side = p.side === 'buy' ? 'buy' : 'sell';
-      const r = F.rateOf(c); const cur0 = r ? r[side] : null;
+      const r = P("SELECT buy, sell FROM rates WHERE currency = ? AND branch = '*'").get(c); const cur0 = r ? r[side] : null;
       const direction = cur0 != null && target < cur0 ? 'below' : 'above';
       if (Number(P('SELECT COUNT(*) AS n FROM price_alerts WHERE customer_id = ? AND active = 1').get(cid).n) >= 10) fail('too_many');
       P('INSERT INTO price_alerts (id, customer_id, currency, side, target, direction, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(rid(), cid, c, side, target, direction, now());
@@ -962,7 +963,7 @@ module.exports = function createCustomerApp(ctx) {
           if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) fail('رمز الدفع غير صحيح');
           if (c.status !== 'active') fail('حساب العميل غير مفعّل');
         } else releaseHolds(r);
-        res = F.submit(uid, 'transfer', { source: d.source === 'cash' ? 'cash' : 'account', senderCustomerId: c.id, benName: d.benName, benPhone: d.benPhone, country: d.country, city: d.city,
+        res = F.submit(uid, 'transfer', { source: d.source === 'cash' ? 'cash' : 'account', senderCustomerId: c.id, benName: d.benName, benPhone: d.benPhone, fromCountry: KG.BRANCH_COUNTRY[c.branch] || '', country: d.country, city: d.city,
           payoutKind: d.payoutKind, payoutBranch: d.payoutBranch, payoutAgent: d.payoutAgent, benBank: d.benBank, currency: r.currency, amount: KG.fmtMoney(r.amount, r.currency).replace(/,/g, ''),
           commission: KG.fmtMoney(d.fee, r.currency).replace(/,/g, ''), purpose: d.purpose });
       } else if (r.kind === 'withdraw') {
@@ -1195,5 +1196,5 @@ module.exports = function createCustomerApp(ctx) {
   }
   setInterval(tick, 60000);
 
-  return { handle, staffActions, staffState, staffGet, staffFile, staffUpload, afterStaffAction, tick, internal: { cfg, issueOtp } };
+  return { handle, staffActions, staffState, staffGet, staffFile, staffUpload, afterStaffAction, tick, internal: { cfg, issueOtp, saveFile, readFile, fileMeta: (id) => q.file.get(String(id || '')) } };
 };

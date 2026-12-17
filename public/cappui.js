@@ -152,7 +152,7 @@ function reqModal() {
     }
   }
   if (d.status === 'awaiting_approval') acts.push('<button class="btn" data-act="view" data-v="approvals">فتح الاعتمادات</button>');
-  if (mgr && open) acts.push('<select id="cr-to" class="sel" aria-label="إعادة توزيع"><option value="">إعادة توزيع…</option>' + K.activeMembers().filter(function (k2) { var mm = S.members[k2]; return ['employee', 'manager', 'gm'].indexOf(mm.role) >= 0; }).map(function (k2) { return '<option value="' + k2 + '">' + esc(K.nm(k2)) + '</option>'; }).join('') + '</select>');
+  if (mgr && open) acts.push('<select id="cr-to" class="sel" aria-label="إعادة توزيع"><option value="">إعادة توزيع…</option>' + K.activeMembers().filter(function (k2) { var mm = S.members[k2]; return ['employee', 'manager', 'gm'].indexOf(mm.role) >= 0; }).map(function (k2) { return '<option value="' + k2 + '">' + esc(K.nmFull(k2)) + '</option>'; }).join('') + '</select>');
   h += '<div id="cr-err"></div>' + (acts.length ? '<div class="actions">' + acts.join('') + '</div>' : '');
   // المحادثة داخل الطلب
   var msgs = d.messages || [];
@@ -268,7 +268,7 @@ function chatPane() {
   if (!chatData || chatData.id !== chatSel) { setTimeout(loadChat, 0); return '<div class="empty">جارٍ التحميل…</div>'; }
   var d = chatData, cu = d.customer;
   var h = '<div class="row chhead"><div class="sp"><b>' + esc(cu.name) + '</b> <span class="small muted num" dir="ltr">' + esc(cu.phone) + '</span><div class="small muted">' + esc(cu.branch || '') + ' · ' + (d.status === 'open' ? 'مفتوحة' : 'مغلقة' + (d.rating ? ' · التقييم ' + d.rating + '/5' : '')) + ' · مع ' + esc(d.assigned ? K.nm(d.assigned) : '—') + '</div></div>' +
-    (d.status === 'open' ? '<select id="ch-to" class="sel" aria-label="تحويل لموظف آخر"><option value="">تحويل لموظف…</option>' + K.activeMembers().filter(function (k) { return ['employee', 'manager', 'gm'].indexOf(S.members[k].role) >= 0 && k !== d.assigned; }).map(function (k) { return '<option value="' + k + '">' + esc(K.nm(k)) + '</option>'; }).join('') + '</select><button class="btn sm" data-act="chLink">ربط بطلب</button><button class="btn sm" data-act="chClose">إغلاق المحادثة</button>' : '') + '</div>';
+    (d.status === 'open' ? '<select id="ch-to" class="sel" aria-label="تحويل لموظف آخر"><option value="">تحويل لموظف…</option>' + K.activeMembers().filter(function (k) { return ['employee', 'manager', 'gm'].indexOf(S.members[k].role) >= 0 && k !== d.assigned; }).map(function (k) { return '<option value="' + k + '">' + esc(K.nmFull(k)) + '</option>'; }).join('') + '</select><button class="btn sm" data-act="chLink">ربط بطلب</button><button class="btn sm" data-act="chClose">إغلاق المحادثة</button>' : '') + '</div>';
   if (d.request) h += '<button class="linkbar" data-act="crOpen" data-id="' + d.request.id + '">مرتبطة بالطلب KG-' + d.request.no + ' · ' + esc(KIND[d.request.kind]) + ' · ' + esc((RST[d.request.status] || [''])[0]) + '</button>';
   if (d.transfer) h += '<button class="linkbar" data-act="trOpen" data-id="' + d.transfer.id + '">مرتبطة بالحوالة ' + esc(d.transfer.no) + ' · ' + M(d.transfer.amount, d.transfer.currency) + ' · ' + esc(d.transfer.country) + '</button>';
   h += '<div class="thread chthread" id="chthread">' + d.messages.map(msgHtml).join('') + '</div>';

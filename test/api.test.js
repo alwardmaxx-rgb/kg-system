@@ -53,14 +53,14 @@ async function login(u, p) { const c = new Client(); const r = await c.req('POST
     const S = await login('emps', 'password1'), MS = await login('mgrs', 'password1'), I = await login('empi', 'password1');
     const ACC = await login('acc', 'password1'), AG = await login('agt', 'password1'), REP = await login('rep1', 'password1');
 
-    await gm.act('rateSet', { currency: 'USD', branch: '*', buy: 530, sell: 535 });
-    await gm.act('rateSet', { currency: 'SAR', branch: '*', buy: 140, sell: 142 });
-    await gm.act('rateSet', { currency: 'TRY', branch: '*', buy: 14, sell: 15 });
+    await gm.act('rateSet', { currency: 'YER', branch: '*', buy: 530, sell: 535 });
+    await gm.act('rateSet', { currency: 'SAR', branch: '*', buy: 3.73239, sell: 3.83 });
+    await gm.act('rateSet', { currency: 'TRY', branch: '*', buy: 35.3, sell: 38.2 });
     await gm.act('settingsSave', { approvalLimitUsd: 10000, rateDelegates: [] });
     await gm.act('commRuleSave', { country: 'تركيا', method: 'cash', currency: 'USD', minAmt: '0', maxAmt: '', fixed: '15', pct: 0, minFee: '0' });
     await gm.act('commRuleSave', { country: '*', method: '*', currency: 'USD', minAmt: '0', maxAmt: '', fixed: '0', pct: 1, minFee: '10' });
     await gm.act('agentSave', { id: agT, country: 'تركيا', city: 'إسطنبول', comm: { USD: { fixed: '5', pct: 0 } }, creditUsd: 50000, active: true });
-    await S.fails('rateSet', { currency: 'USD', buy: 1, sell: 2 }, /صلاحية/);
+    await S.fails('rateSet', { currency: 'YER', buy: 1, sell: 2 }, /صلاحية/);
     ok('الإعداد: المستخدمون، الأسعار، العمولات، الوكيل، وموظف لا يغيّر السعر');
 
     const cust = (await S.act('customerSave', { name: 'أحمد علي', phone: '+967777000001', branch: 'صنعاء' })).id;

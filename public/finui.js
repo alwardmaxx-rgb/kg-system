@@ -79,8 +79,9 @@ function readyHere() {
 function unread() { return (F().alerts || []).filter(function (a) { return !a.read; }).length; }
 EXT.nav = function (nav, r) {
   var out = nav.slice();
-  if (r === 'agent') { out.splice(1, 0, ['agent', 'حسابي والحوالات', readyHere()]); }
-  else if (r !== 'rep') {
+  if (r === 'agent') { out.splice(1, 0, ['agent', 'حسابي والحوالات', readyHere()]); out.push(['rates', 'الأسعار', 0]); }
+  else if (r === 'rep') out.push(['rates', 'الأسعار والعمولات', 0]);
+  else {
     out.push(['-', 'المال']);
     if (can('counter')) out.push(['cash', 'الصندوق والشباك', F().mySession ? 0 : 0]);
     out.push(['transfers', 'الحوالات', readyHere()]);
@@ -205,7 +206,7 @@ var FORMS = {
       '<h3>المرسل</h3>' + (isAgent ? '' : custField('o-cust', 'عميل مسجّل (إلزامي عند الدفع من الرصيد)', p.customerId)) +
       '<div class="f2">' + fld('o-sname', 'أو اسم المرسل', inp('o-sname', 'maxlength="80"')) + fld('o-sphone', 'جوال المرسل', inp('o-sphone', 'dir="ltr" inputmode="tel" placeholder="+967…"')) + '</div>' +
       '<h3>المستفيد</h3><div class="f2">' + fld('o-bname', 'الاسم الكامل كما في الهوية', inp('o-bname', 'maxlength="80"')) + fld('o-bphone', 'جوال المستفيد', inp('o-bphone', 'dir="ltr" inputmode="tel"')) +
-      fld('o-country', 'الدولة', '<input id="o-country" list="countries2" value="' + esc(p.country || '') + '">' + countryList()) + fld('o-city', 'المدينة', inp('o-city', 'maxlength="60"')) + '</div>' +
+      fld('o-fcountry', 'من دولة', '<input id="o-fcountry" list="countries2" value="' + esc(p.fromCountry || myCountry()) + '">') + fld('o-country', 'إلى دولة', '<input id="o-country" list="countries2" value="' + esc(p.country || '') + '">' + countryList()) + fld('o-city', 'المدينة', inp('o-city', 'maxlength="60"')) + '</div>' +
       fld('o-pk', 'طريقة التسليم', '<select id="o-pk">' + opts([['branch', PAYOUT.branch], ['agent', PAYOUT.agent], ['account', PAYOUT.account], ['bank', PAYOUT.bank]], p.payoutKind || 'branch') + '</select>') +
       '<div id="o-pkx"></div>' +
       '<h3>المبلغ</h3><div class="f3">' + fld('o-cur', 'العملة', curSel('o-cur', p.currency)) + fld('o-amt', 'يصل للمستفيد', amtInp('o-amt')) +
@@ -255,7 +256,7 @@ function collect(kind) {
     if (document.getElementById('o-source')) d.source = val('o-source');
     if (document.getElementById('o-cust')) d.senderCustomerId = need('o-cust');
     d.senderName = val('o-sname'); d.senderPhone = val('o-sphone'); d.benName = val('o-bname'); d.benPhone = val('o-bphone');
-    d.country = val('o-country'); d.city = val('o-city'); d.payoutKind = val('o-pk');
+    d.fromCountry = val('o-fcountry'); d.country = val('o-country'); d.city = val('o-city'); d.payoutKind = val('o-pk');
     if (d.payoutKind === 'branch') d.payoutBranch = val('o-pbranch');
     if (d.payoutKind === 'agent') d.payoutAgent = val('o-pagent');
     if (d.payoutKind === 'account') { d.benCustomerId = need('o-bcust', 'اختر حساب المستفيد من القائمة'); }
@@ -270,11 +271,14 @@ function collect(kind) {
 }
 
 /* معاينة فورية: الرصيد المتاح، سعر المصارفة، العمولة والإجمالي */
-function rateFor(c) { if (c === KG.BASE) return { buy: 1, sell: 1 }; var rs = F().rates || []; return rs.find(function (r) { return r.currency === c && r.branch === myBranch(); }) || rs.find(function (r) { return r.currency === c && r.branch === '*'; }) || null; }
-function quoteFee(country, pk, c, amount) {
-  var method = pk === 'bank' ? 'bank' : pk === 'account' ? 'account' : 'cash';
-  var rules = (F().commRules || []).filter(function (r) { return r.currency === c && (r.country === country || r.country === '*') && (r.method === method || r.method === '*') && amount >= r.min_amt && (r.max_amt == null || amount <= r.max_amt); });
-  rules.sort(function (a, b) { return (((b.country !== '*') * 2 + (b.method !== '*')) - ((a.country !== '*') * 2 + (a.method !== '*'))) || b.min_amt - a.min_amt; });
+function rateRow(c, b) { var rs = F().rates || []; return (b && rs.find(function (r) { return r.currency === c && r.branch === b; })) || rs.find(function (r) { return r.currency === c && r.branch === '*'; }) || null; }
+function rateFor(c) { return KG.rateConv(c === 'USD' ? null : rateRow(c, myBranch()), c); }
+function myCountry() { var ag = (F().agentMe || {}).profile; return (ag && ag.country) || KG.BRANCH_COUNTRY[myBranch()] || ''; }
+function quoteFee(fromCountry, country, pk, c, amount) {
+  var method = pk === 'bank' ? 'bank' : pk === 'account' ? 'account' : 'cash', fc = fromCountry || '*';
+  var rules = (F().commRules || []).filter(function (r) { var rf = r.from_country || '*'; return r.currency === c && (rf === fc || rf === '*') && (r.country === country || r.country === '*') && (r.method === method || r.method === '*') && amount >= r.min_amt && (r.max_amt == null || amount <= r.max_amt); });
+  var score = function (r) { return ((r.from_country || '*') !== '*') * 4 + (r.country !== '*') * 2 + (r.method !== '*'); };
+  rules.sort(function (a, b) { return (score(b) - score(a)) || b.min_amt - a.min_amt; });
   var r = rules[0]; if (!r) return null;
   return Math.max(r.min_fee, r.fixed + Math.round(amount * r.pct / 100));
 }
@@ -298,7 +302,7 @@ function updOp() {
   }
   if (k === 'transfer') {
     var c2 = val('o-cur'), a2 = KG.toMinor(val('o-amt'), c2), country = val('o-country'), pk = val('o-pk');
-    var auto = a2 ? quoteFee(country, pk, c2, a2) : null;
+    var auto = a2 ? quoteFee(val('o-fcountry'), country, pk, c2, a2) : null;
     var ci = document.getElementById('o-comm');
     if (ci) { ci.placeholder = auto != null ? KG.fmtMoney(auto, c2) : 'لا شريحة · اكتبها'; if (!K.isMgr() && role() !== 'agent') ci.disabled = auto != null; if (role() === 'agent') ci.disabled = auto != null; }
     var given = ci && ci.value.trim() ? KG.toMinor(ci.value, c2) : null;
@@ -743,8 +747,10 @@ A.opApprove = function () { K.askText('اعتماد الأرصدة الافتت�
 EXT.views.rates = function () {
   var f = F(), rs = f.rates || [], canRate = can('rates'), gm = K.isGM();
   var last = rs.reduce(function (m, r) { return !m || r.updatedAt > m ? r.updatedAt : m; }, null);
-  var h = '<div class="top"><div class="sp"><h1>الأسعار والعمولات</h1><div class="muted small">الأسعار مقابل الريال اليمني' + (last ? ' · آخر تحديث ' + K.fmt(last) : '') + '</div></div>' + (canRate ? '<button class="btn gold" data-act="rateM">تحديث سعر</button>' : '') + '</div>';
-  h += tbl(['العملة', 'الفرع', 'شراء', 'بيع', 'حدّثه', ''], CUR.filter(function (c) { return c !== KG.BASE; }).reduce(function (acc, c) {
+  var h = '<div class="top"><div class="sp"><h1>الأسعار والعمولات</h1><div class="muted small">كل الأسعار مقابل 1 دولار أمريكي' + (last ? ' · آخر تحديث ' + K.fmt(last) : '') + '</div></div>' + (canRate ? '<button class="btn gold" data-act="rateM">تحديث سعر</button>' : '') + '</div>';
+  h += crossTable();
+  h += '<h2 style="margin:18px 0 10px">سعر الدولار بكل عملة</h2>';
+  h += tbl(['العملة', 'الفرع', 'نشتري 1$ بـ', 'نبيع 1$ بـ', 'حدّثه', ''], CUR.filter(function (c) { return c !== 'USD'; }).reduce(function (acc, c) {
     var list = rs.filter(function (r) { return r.currency === c; }).sort(function (a, b) { return a.branch === '*' ? -1 : 1; });
     if (!list.length) acc.push('<tr><td><b>' + c + '</b> <span class="muted small">' + esc(KG.CUR_NAMES[c]) + '</span></td><td>الكل</td><td colspan="2" class="muted">لم يُضبط</td><td></td><td>' + (canRate ? '<button class="btn sm" data-act="rateM" data-c="' + c + '">ضبط</button>' : '') + '</td></tr>');
     list.forEach(function (r) { acc.push('<tr><td><b>' + c + '</b> <span class="muted small">' + esc(KG.CUR_NAMES[c]) + '</span></td><td>' + (r.branch === '*' ? 'كل الفروع' : esc(r.branch)) + '</td><td class="num">' + r.buy + '</td><td class="num">' + r.sell + '</td><td class="small muted">' + esc(K.nm(r.updatedBy)) + ' · ' + K.fmt(r.updatedAt) + '</td><td>' + (canRate ? '<button class="btn sm" data-act="rateM" data-c="' + c + '" data-b="' + esc(r.branch) + '">تعديل</button>' : '') + '</td></tr>'); });
@@ -752,20 +758,55 @@ EXT.views.rates = function () {
   }, []));
   var rl = lazy('rates30', '/api/fin/rates30');
   if (rl && rl.rows && rl.rows.length) h += '<h2 style="margin:18px 0 10px">حركة الأسعار آخر 30 يوماً</h2>' + rateChart(rl.rows);
-  h += '<h2 style="margin:18px 0 10px">حاسبة العمولة</h2><div class="panel"><div class="f3">' + fld('cq-country', 'الدولة', '<input id="cq-country" list="countries2">' + countryList()) + fld('cq-pk', 'التسليم', '<select id="cq-pk">' + opts([['branch', 'نقداً'], ['bank', 'حساب بنكي']]) + '</select>') + fld('cq-cur', 'العملة', curSel('cq-cur')) + fld('cq-amt', 'المبلغ', amtInp('cq-amt')) + '</div><div class="quote" id="cq-out"></div></div>';
+  h += '<h2 style="margin:18px 0 10px">حاسبة العمولة</h2><div class="panel"><div class="f3">' + fld('cq-from', 'من دولة', '<input id="cq-from" list="countries2" value="' + esc(myCountry()) + '">') + fld('cq-country', 'إلى دولة', '<input id="cq-country" list="countries2">' + countryList()) + fld('cq-pk', 'التسليم', '<select id="cq-pk">' + opts([['branch', 'نقداً'], ['bank', 'حساب بنكي']]) + '</select>') + fld('cq-cur', 'العملة', curSel('cq-cur')) + fld('cq-amt', 'المبلغ', amtInp('cq-amt')) + '</div><div class="quote" id="cq-out"></div></div>';
   h += '<div class="top" style="margin-top:18px"><h2 class="sp">شرائح العمولات</h2>' + (gm ? '<button class="btn" data-act="ruleM">+ شريحة</button>' : '') + '</div>' +
-    tbl(['الدولة', 'التسليم', 'العملة', 'من مبلغ', 'إلى مبلغ', 'ثابت', 'نسبة', 'حد أدنى', ''], (f.commRules || []).map(function (r) {
+    tbl(['من دولة', 'إلى دولة', 'التسليم', 'العملة', 'من مبلغ', 'إلى مبلغ', 'ثابت', 'نسبة', 'حد أدنى', ''], (f.commRules || []).map(function (r) {
       var c = r.currency;
-      return '<tr><td>' + (r.country === '*' ? 'كل الدول' : esc(r.country)) + '</td><td>' + ({ cash: 'نقداً', bank: 'بنكي', account: 'حساب داخلي', '*': 'الكل' }[r.method]) + '</td><td>' + c + '</td><td>' + M(r.min_amt, c) + '</td><td>' + (r.max_amt == null ? 'فأكثر' : M(r.max_amt, c)) + '</td><td>' + M(r.fixed, c) + '</td><td>' + r.pct + '%</td><td>' + M(r.min_fee, c) + '</td><td>' + (gm ? '<button class="btn sm" data-act="ruleM" data-id="' + esc(r.id) + '">تعديل</button> <button class="btn sm danger" data-act="ruleDel" data-id="' + esc(r.id) + '">حذف</button>' : '') + '</td></tr>';
-    }), 'لا شرائح. أضفها حتى تُحسب العمولة تلقائياً.') + '<div class="small muted">تُختار الشريحة الأدق: دولة محددة قبل «كل الدول»، وطريقة محددة قبل «الكل». العمولة = الثابت + النسبة، ولا تقل عن الحد الأدنى.</div>';
+      return '<tr><td>' + (!r.from_country || r.from_country === '*' ? 'كل الدول' : esc(r.from_country)) + '</td><td>' + (r.country === '*' ? 'كل الدول' : esc(r.country)) + '</td><td>' + ({ cash: 'نقداً', bank: 'بنكي', account: 'حساب داخلي', '*': 'الكل' }[r.method]) + '</td><td>' + c + '</td><td>' + M(r.min_amt, c) + '</td><td>' + (r.max_amt == null ? 'فأكثر' : M(r.max_amt, c)) + '</td><td>' + M(r.fixed, c) + '</td><td>' + r.pct + '%</td><td>' + M(r.min_fee, c) + '</td><td>' + (gm ? '<button class="btn sm" data-act="ruleM" data-id="' + esc(r.id) + '">تعديل</button> <button class="btn sm danger" data-act="ruleDel" data-id="' + esc(r.id) + '">حذف</button>' : '') + '</td></tr>';
+    }), 'لا شرائح. أضفها حتى تُحسب العمولة تلقائياً.') + '<div class="small muted">تُختار الشريحة الأدق: دولة إرسال واستلام محددتان قبل «كل الدول»، وطريقة محددة قبل «الكل». العمولة = الثابت + النسبة، ولا تقل عن الحد الأدنى.</div>';
+  if (gm) h += currencyAdmin();
   if (gm) {
     var st = f.settings || {};
     h += '<h2 style="margin:18px 0 10px">الإعدادات</h2><div class="panel"><div class="f2">' + fld('set-lim', 'حد الموافقة بالدولار (ما فوقه يحتاج اعتماد المدير)', '<input id="set-lim" inputmode="numeric" dir="ltr" value="' + esc(st.approvalLimitUsd) + '">') + '</div>' +
-      '<div class="field"><label>من يحدّث الأسعار غير المدير العام</label><div class="chips">' + K.activeMembers().filter(function (k) { var m = S.members[k]; return m.role !== 'gm' && m.role !== 'agent'; }).map(function (k) { var on = (st.rateDelegates || []).indexOf(k) >= 0; return '<label class="chip ' + (on ? 'on' : '') + '"><input type="checkbox" class="sr deleg" value="' + esc(k) + '"' + (on ? ' checked' : '') + '>' + esc(K.nm(k)) + '</label>'; }).join('') + '</div></div>' +
+      '<div class="field"><label>من يحدّث الأسعار غير المدير العام</label><div class="chips">' + K.activeMembers().filter(function (k) { var m = S.members[k]; return m.role !== 'gm' && m.role !== 'agent'; }).map(function (k) { var on = (st.rateDelegates || []).indexOf(k) >= 0; return '<label class="chip ' + (on ? 'on' : '') + '"><input type="checkbox" class="sr deleg" value="' + esc(k) + '"' + (on ? ' checked' : '') + '>' + esc(K.nmFull(k)) + '</label>'; }).join('') + '</div></div>' +
       '<div class="actions"><button class="btn gold" data-act="setSave">حفظ الإعدادات</button></div></div>';
   }
   return h;
 };
+/* جدول الصرف بين العملات: مثل ورقة الإكسل، محسوب من سعر كل عملة مقابل الدولار */
+function crossTable() {
+  var cs = CUR.filter(function (c) { return c === 'USD' || rateRow(c, myBranch()); });
+  if (cs.length < 2) return '<div class="panel muted">اضبط سعر الدولار بعملتين على الأقل ليظهر جدول الصرف بين العملات.</div>';
+  var from = S.crossFrom && cs.indexOf(S.crossFrom) >= 0 ? S.crossFrom : (cs.indexOf('RUB') >= 0 ? 'RUB' : cs[0]);
+  var fmtR = function (x) { return x == null ? '—' : x >= 100 ? x.toFixed(2) : x >= 1 ? (+x.toFixed(4)) : (+x.toPrecision(5)); };
+  var rows = cs.filter(function (c) { return c !== from; }).map(function (c) {
+    var give = KG.crossRate(rateRow(from, myBranch()), from, rateRow(c, myBranch()), c);   // يدفع العميل «من» ويستلم c
+    var take = KG.crossRate(rateRow(c, myBranch()), c, rateRow(from, myBranch()), from);   // يدفع العميل c ويستلم «من»
+    return '<tr><td><b>' + c + '</b> <span class="muted small">' + esc(KG.CUR_NAMES[c] || '') + '</span></td><td class="num" dir="ltr">1 ' + from + ' = ' + fmtR(give) + ' ' + c + '</td><td class="num" dir="ltr">1 ' + c + ' = ' + fmtR(take) + ' ' + from + '</td><td class="num" dir="ltr">' + (give ? fmtR(1 / give) : '—') + '</td></tr>';
+  });
+  return '<div class="top" style="margin-top:6px"><h2 class="sp">جدول الصرف بين العملات</h2><label class="row small">العملة الأساسية للجدول <select id="cross-from" class="sel" style="min-height:36px;width:auto">' + opts(cs, from) + '</select></label></div>' +
+    tbl(['العملة', 'العميل يدفع ' + from, 'العميل يدفع العملة', 'كم ' + from + ' للوحدة'], rows) +
+    '<div class="small muted">محسوب تلقائياً من سعر الدولار بكل عملة' + (myBranch() ? ' (أسعار فرعك إن وُجدت)' : '') + '. مثال: عميل يحوّل روبل إلى ريال سعودي يرى السعر في السطر SAR.</div>';
+}
+EXT.onChange.push(function (ev) { if (ev.target.id === 'cross-from') { S.crossFrom = ev.target.value; K.render(); } });
+function currencyAdmin() {
+  var list = F().currencies || [];
+  return '<div class="top" style="margin-top:18px"><h2 class="sp">العملات</h2><button class="btn" data-act="curM">+ عملة</button></div>' +
+    tbl(['الرمز', 'الاسم', 'الخانات العشرية', 'الحالة', ''], list.map(function (c) {
+      return '<tr><td><b>' + esc(c.code) + '</b></td><td>' + esc(c.name) + '</td><td class="num">' + c.dec + '</td><td>' + (c.active === false ? '<span class="pill s-mute">موقوفة</span>' : '<span class="pill s-ok">مفعّلة</span>') + '</td><td>' +
+        (c.code === 'USD' ? '<span class="small muted">عملة الأساس</span>' : '<button class="btn sm" data-act="curM" data-c="' + esc(c.code) + '">' + (c.active === false ? 'إعادة تفعيل' : 'تعديل') + '</button>' + (c.active === false ? '' : ' <button class="btn sm danger" data-act="curDel" data-c="' + esc(c.code) + '">حذف</button>')) + '</td></tr>';
+    })) + '<div class="small muted">العملة التي لها عمليات سابقة تُوقف بدل أن تُحذف، حتى يبقى سجلها صحيحاً. ولا تُوقف عملة فيها رصيد.</div>';
+}
+A.curM = function (el) {
+  var c = el.dataset.c ? (F().currencies || []).find(function (x) { return x.code === el.dataset.c; }) : null;
+  S.modal = { type: 'cur' };
+  K.openModal(K.head(c ? 'تعديل عملة ' + c.code : 'عملة جديدة') + '<div class="f3">' + fld('cu-code', 'الرمز (3 أحرف إنجليزية)', '<input id="cu-code" dir="ltr" maxlength="3" style="text-transform:uppercase" placeholder="OMR" value="' + esc(c ? c.code : '') + '"' + (c ? ' readonly' : '') + '>') +
+    fld('cu-name', 'الاسم', '<input id="cu-name" maxlength="30" placeholder="ريال عماني" value="' + esc(c ? c.name : '') + '">') + fld('cu-dec', 'الخانات العشرية', '<select id="cu-dec">' + opts([['0', '0 (مثل الريال اليمني)'], ['2', '2 (الأكثر شيوعاً)'], ['3', '3 (مثل الدينار الكويتي)']], String(c ? c.dec : 2)) + '</select>') + '</div>' +
+    '<div class="small muted">بعد الإضافة اضبط سعر الدولار بها من «تحديث سعر»، وأضف شرائح عمولتها إن كانت تُحوَّل بها.</div>' +
+    '<div class="actions"><button class="btn gold" data-act="curSave">حفظ</button><button class="btn" data-act="close">إلغاء</button></div>');
+};
+A.curSave = function () { K.act('currencySave', { code: val('cu-code'), name: val('cu-name'), dec: Number(val('cu-dec')) }, 'حُفظت العملة').then(K.closeModal, function () {}); };
+A.curDel = function (el) { var c = el.dataset.c; K.askText('حذف العملة ' + c, 'اكتب «حذف» للتأكيد', function (v) { if (v.trim() === 'حذف') K.act('currencySave', { code: c, remove: true }, 'حُذفت العملة أو أُوقفت').catch(function () {}); }); };
 function rateChart(rows) {
   var W = 640, H = 150, pad = 28;
   var byC = {}; rows.filter(function (r) { return r.branch === '*'; }).forEach(function (r) { (byC[r.currency] = byC[r.currency] || []).push(r); });
@@ -788,15 +829,16 @@ EXT.onInput.push(cqUpd); EXT.onChange.push(cqUpd);
 function cqUpd(ev) {
   if (!ev.target.id || ev.target.id.indexOf('cq-') !== 0) return;
   var c = val('cq-cur'), a = KG.toMinor(val('cq-amt'), c), el = document.getElementById('cq-out');
-  var fee = a ? quoteFee(val('cq-country'), val('cq-pk'), c, a) : null;
+  var fee = a ? quoteFee(val('cq-from'), val('cq-country'), val('cq-pk'), c, a) : null;
   el.innerHTML = '<div><span>العمولة</span><b>' + (fee != null ? M(fee, c) : a ? 'لا توجد شريحة' : '—') + '</b></div><div><span>يصل للمستفيد</span><b>' + (a ? M(a, c) : '—') + '</b></div><div><span>الإجمالي</span><b>' + (a && fee != null ? M(a + fee, c) : '—') + '</b></div>';
 }
 A.rateM = function (el) {
-  var c = el.dataset.c || 'USD', b = el.dataset.b || '*';
+  var c = el.dataset.c || 'YER', b = el.dataset.b || '*';
   var r = (F().rates || []).find(function (x) { return x.currency === c && x.branch === b; }) || {};
   S.modal = { type: 'rate' };
-  K.openModal(K.head('تحديث سعر الصرف') + '<div class="f2">' + fld('rt-c', 'العملة', curSel('rt-c', c, CUR.filter(function (x) { return x !== KG.BASE; }))) + fld('rt-b', 'الفرع', '<select id="rt-b">' + opts([['*', 'كل الفروع (السعر العام)']].concat(CB.map(function (x) { return [x, 'فرع ' + x + ' فقط']; })), b) + '</select>') +
-    fld('rt-buy', 'سعر الشراء (ريال يمني)', '<input id="rt-buy" inputmode="decimal" dir="ltr" value="' + esc(r.buy || '') + '">') + fld('rt-sell', 'سعر البيع (ريال يمني)', '<input id="rt-sell" inputmode="decimal" dir="ltr" value="' + esc(r.sell || '') + '">') + '</div>' +
+  K.openModal(K.head('تحديث سعر الصرف') + '<div class="f2">' + fld('rt-c', 'العملة', curSel('rt-c', c, CUR.filter(function (x) { return x !== 'USD'; }))) + fld('rt-b', 'الفرع', '<select id="rt-b">' + opts([['*', 'كل الفروع (السعر العام)']].concat(CB.map(function (x) { return [x, 'فرع ' + x + ' فقط']; })), b) + '</select>') +
+    fld('rt-buy', 'نشتري 1 دولار بـ (كم وحدة من العملة)', '<input id="rt-buy" inputmode="decimal" dir="ltr" value="' + esc(r.buy || '') + '">') + fld('rt-sell', 'نبيع 1 دولار بـ (كم وحدة من العملة)', '<input id="rt-sell" inputmode="decimal" dir="ltr" value="' + esc(r.sell || '') + '">') + '</div>' +
+    '<div class="small muted">مثال الريال اليمني: نشتري الدولار بـ 530 ونبيعه بـ 535. الريال السعودي: 3.75 و3.76. ومنها يُحسب سعر كل عملة مقابل الأخرى تلقائياً.</div>' +
     '<div class="small muted">يظهر السعر الجديد فوراً لكل الموظفين، ويُحفظ القديم في سجل الأسعار. كل عملية تحتفظ بالسعر الذي نُفّذت به.</div>' +
     '<div class="actions"><button class="btn gold" data-act="rateSave">حفظ</button>' + (b !== '*' ? '<button class="btn danger" data-act="rateDel">حذف سعر الفرع</button>' : '') + '<button class="btn" data-act="close">إلغاء</button></div>');
 };
@@ -806,13 +848,13 @@ A.ruleM = function (el) {
   var r = el.dataset.id ? (F().commRules || []).find(function (x) { return x.id === el.dataset.id; }) : null;
   var c = r ? r.currency : 'USD', mj = function (v) { return v == null ? '' : KG.fmtMoney(v, c).replace(/,/g, ''); };
   S.modal = { type: 'rule', id: r ? r.id : null };
-  K.openModal(K.head(r ? 'تعديل شريحة' : 'شريحة عمولة جديدة') + '<div class="f3">' + fld('ru-country', 'الدولة (فارغ = كل الدول)', '<input id="ru-country" list="countries2" value="' + esc(r && r.country !== '*' ? r.country : '') + '">' + countryList()) +
+  K.openModal(K.head(r ? 'تعديل شريحة' : 'شريحة عمولة جديدة') + '<div class="f3">' + fld('ru-from', 'من دولة (فارغ = كل الدول)', '<input id="ru-from" list="countries2" value="' + esc(r && r.from_country && r.from_country !== '*' ? r.from_country : '') + '">') + fld('ru-country', 'إلى دولة (فارغ = كل الدول)', '<input id="ru-country" list="countries2" value="' + esc(r && r.country !== '*' ? r.country : '') + '">' + countryList()) +
     fld('ru-method', 'طريقة التسليم', '<select id="ru-method">' + opts([['*', 'الكل'], ['cash', 'نقداً (فرع أو وكيل)'], ['bank', 'حساب بنكي'], ['account', 'حساب داخلي']], r ? r.method : '*') + '</select>') + fld('ru-cur', 'العملة', curSel('ru-cur', c)) +
     fld('ru-min', 'من مبلغ', amtInp('ru-min', r ? mj(r.min_amt) : '0')) + fld('ru-max', 'إلى مبلغ (فارغ = بلا حد)', amtInp('ru-max', r ? mj(r.max_amt) : '')) + fld('ru-fixed', 'مبلغ ثابت', amtInp('ru-fixed', r ? mj(r.fixed) : '0')) +
     fld('ru-pct', 'نسبة %', amtInp('ru-pct', r ? r.pct : '0')) + fld('ru-minfee', 'حد أدنى للعمولة', amtInp('ru-minfee', r ? mj(r.min_fee) : '0')) + '</div>' +
     '<div class="actions"><button class="btn gold" data-act="ruleSave">حفظ</button><button class="btn" data-act="close">إلغاء</button></div>');
 };
-A.ruleSave = function () { K.act('commRuleSave', { id: S.modal.id, country: val('ru-country'), method: val('ru-method'), currency: val('ru-cur'), minAmt: val('ru-min'), maxAmt: val('ru-max'), fixed: val('ru-fixed'), pct: val('ru-pct'), minFee: val('ru-minfee') }, 'حُفظت الشريحة').then(K.closeModal, function () {}); };
+A.ruleSave = function () { K.act('commRuleSave', { id: S.modal.id, fromCountry: val('ru-from'), country: val('ru-country'), method: val('ru-method'), currency: val('ru-cur'), minAmt: val('ru-min'), maxAmt: val('ru-max'), fixed: val('ru-fixed'), pct: val('ru-pct'), minFee: val('ru-minfee') }, 'حُفظت الشريحة').then(K.closeModal, function () {}); };
 A.ruleDel = function (el) { var id = el.dataset.id; K.askText('حذف الشريحة', 'اكتب «حذف» للتأكيد', function (v) { if (v.trim() === 'حذف') K.act('commRuleDelete', { id: id }, 'حُذفت').catch(function () {}); }); };
 A.setSave = function () {
   var del = Array.prototype.map.call(document.querySelectorAll('.deleg:checked'), function (i) { return i.value; });
@@ -844,7 +886,7 @@ EXT.views.finreports = function () {
     var x = inc[c], net = (x.comm || 0) + (x.agentcomm || 0) + (x.cashdiff || 0) + (x.expense || 0);
     return '<tr><td><b>' + c + '</b></td><td>' + M(x.comm || 0, c) + '</td><td>' + M(x.agentcomm || 0, c) + '</td><td>' + M(x.cashdiff || 0, c) + '</td><td>' + M(x.expense || 0, c) + '</td><td><b>' + M(net, c) + '</b></td></tr>';
   }), 'لا إيرادات في هذه الفترة');
-  h += '<div class="kpis" style="margin-top:12px"><div class="kpi"><span>عمليات مصارفة</span><b>' + d.fx.count + '</b></div><div class="kpi"><span>ربح فرق الصرف التقديري</span><b>' + esc(KG.fmtMoney(d.fx.profitBase, 'YER')) + ' <small>YER</small></b></div></div>' +
+  h += '<div class="kpis" style="margin-top:12px"><div class="kpi"><span>عمليات مصارفة</span><b>' + d.fx.count + '</b></div><div class="kpi"><span>ربح فرق الصرف التقديري</span><b>' + esc(KG.fmtMoney(d.fx.profitBase, 'USD')) + ' <small>USD</small></b></div></div>' +
     '<div class="small muted">ربح فرق الصرف = الفرق بين سعر التنفيذ ومتوسط سعري الشراء والبيع وقت العملية، مقوّماً بالريال اليمني.</div>';
   h += '<h2 class="rh">حجم التحويلات حسب الدولة <button class="btn sm" data-act="repCsv" data-t="volume">Excel</button></h2>' + tbl(['الدولة', 'العملة', 'عدد الحوالات', 'المبلغ', 'العمولات'], d.volume.map(function (x) { return '<tr><td><b>' + esc(x.country) + '</b></td><td>' + x.currency + '</td><td>' + x.n + '</td><td>' + M(Number(x.amount), x.currency) + '</td><td>' + M(Number(x.commission), x.currency) + '</td></tr>'; }));
   h += '<h2 class="rh">أرصدة الصناديق الآن</h2>' + tbl(['الفرع'].concat(CUR), Object.keys(d.cash).map(function (b) { return '<tr><td><b>' + esc(b) + '</b></td>' + CUR.map(function (c) { var x = d.cash[b][c]; return '<td>' + (x && x.bal ? M(x.bal, c) : '<span class="muted">—</span>') + '</td>'; }).join('') + '</tr>'; }));
@@ -872,7 +914,7 @@ A.repCsv = function (el) {
  * ====================================================================== */
 var auOff = 0, auQ = '';
 var AU = { login: 'دخول', login_failed: 'محاولة دخول فاشلة', setup: 'الإعداد الأول', create_member: 'إضافة مستخدم', update_member: 'تعديل مستخدم', change_password: 'تغيير كلمة المرور', create_task: 'إنشاء مهمة', task_done: 'إنجاز مهمة', task_confirm: 'تأكيد مهمة', task_return: 'إرجاع مهمة', create_card: 'طلب داخلي', card_claim: 'استلام طلب', card_accept: 'قبول عرض', card_done: 'تنفيذ طلب', card_cancel: 'إلغاء طلب', card_release: 'إعادة فتح طلب',
-  op_posted: 'تنفيذ عملية مالية', op_pending: 'طلب اعتماد', op_approve: 'اعتماد', op_reject: 'رفض', op_cancel: 'سحب طلب', customer_create: 'إضافة عميل', customer_update: 'تعديل عميل', rate_set: 'تغيير سعر', comm_rule_save: 'شريحة عمولة', comm_rule_delete: 'حذف شريحة', settings: 'الإعدادات', bank_create: 'حساب بنكي', agent_save: 'ملف وكيل', agent_credit_block: 'إيقاف لتجاوز سقف', cash_open: 'فتح صندوق', cash_close: 'إغلاق صندوق', opening_approve: 'اعتماد الأرصدة الافتتاحية', payout_bad_code: 'رمز تسليم خاطئ', transfer_unlock: 'فتح قفل حوالة', transfer_new_code: 'رمز تسليم جديد' };
+  op_posted: 'تنفيذ عملية مالية', op_pending: 'طلب اعتماد', op_approve: 'اعتماد', op_reject: 'رفض', op_cancel: 'سحب طلب', customer_create: 'إضافة عميل', customer_update: 'تعديل عميل', rate_set: 'تغيير سعر', currency_save: 'إضافة أو تعديل عملة', currency_remove: 'حذف أو إيقاف عملة', alert_create: 'تنبيه للفريق', comm_rule_save: 'شريحة عمولة', comm_rule_delete: 'حذف شريحة', settings: 'الإعدادات', bank_create: 'حساب بنكي', agent_save: 'ملف وكيل', agent_credit_block: 'إيقاف لتجاوز سقف', cash_open: 'فتح صندوق', cash_close: 'إغلاق صندوق', opening_approve: 'اعتماد الأرصدة الافتتاحية', payout_bad_code: 'رمز تسليم خاطئ', transfer_unlock: 'فتح قفل حوالة', transfer_new_code: 'رمز تسليم جديد' };
 EXT.views.audit = function () {
   var d = lazy('audit:' + auOff + ':' + auQ, '/api/audit?offset=' + auOff + '&q=' + encodeURIComponent(auQ));
   var h = '<div class="top"><div class="sp"><h1>سجل التدقيق</h1><div class="muted small">كل فعل في النظام: من، ماذا، متى. لا يُعدَّل ولا يُحذف.</div></div></div><div class="row" style="margin-bottom:12px"><input id="au-q" class="search sp" placeholder="بحث" value="' + esc(auQ) + '" aria-label="بحث"><button class="btn" data-act="auSearch">بحث</button></div>';
@@ -883,10 +925,54 @@ EXT.views.audit = function () {
 A.auSearch = function () { auQ = val('au-q'); auOff = 0; K.render(); };
 A.auPage = function (el) { auOff = Math.max(0, auOff + Number(el.dataset.v)); K.render(); };
 EXT.views.alerts = function () {
-  var list = F().alerts || [];
+  var list = F().alerts || [], rem = F().reminders || [];
   if (list.some(function (a) { return !a.read; })) setTimeout(function () { K.post('/api/action', { type: 'alertsRead', payload: {} }).then(K.loadState, function () {}); }, 1500);
-  return '<div class="top"><h1>التنبيهات</h1></div>' + (list.length ? '<div class="list">' + list.map(function (a) { return '<div class="item' + (a.read ? '' : ' unread') + '"><div>' + esc(a.text) + '</div><div class="small muted">' + K.fmt(a.at) + '</div></div>'; }).join('') + '</div>' : '<div class="empty">لا تنبيهات</div>');
+  var perm = ('Notification' in window) ? Notification.permission : 'unsupported';
+  var h = '<div class="top"><div class="sp"><h1>التنبيهات</h1></div>' + (perm === 'default' ? '<button class="btn" data-act="notifyOn">تفعيل إشعارات الجهاز</button> ' : '') + '<button class="btn gold" data-act="remM">+ تنبيه للفريق</button></div>';
+  var pending = rem.filter(function (r) { return !r.sentAt; });
+  if (pending.length) h += '<h2 style="margin:6px 0 10px">تنبيهات مجدولة</h2><div class="list">' + pending.map(function (r) {
+    return '<div class="item"><div class="row"><b class="sp">' + esc(r.text) + '</b><span class="pill s-wait">' + K.fmt(r.due) + '</span></div><div class="row small muted"><span class="sp">إلى: ' + esc(r.recipients.map(K.nm).join('، ')) + (r.createdBy !== S.uid ? ' · من ' + esc(K.nm(r.createdBy)) : '') + '</span><button class="btn sm" data-act="remCancel" data-id="' + esc(r.id) + '">إلغاء</button></div></div>';
+  }).join('') + '</div><h2 style="margin:18px 0 10px">ما وصلك</h2>';
+  return h + (list.length ? '<div class="list">' + list.map(function (a) { return '<div class="item' + (a.read ? '' : ' unread') + '"><div>' + esc(a.text) + '</div><div class="small muted">' + K.fmt(a.at) + '</div></div>'; }).join('') + '</div>' : '<div class="empty">لا تنبيهات</div>');
 };
+A.remM = function () {
+  var who = KG.assignable(S.members, S.uid);
+  S.modal = { type: 'rem' };
+  K.openModal(K.head('تنبيه للفريق') + fld('rm-text', 'نص التنبيه', '<textarea id="rm-text" maxlength="500" placeholder="مثلاً: اجتماع الفرع الساعة 10، أو: حدّثوا أسعار الريال قبل الظهر"></textarea>') +
+    '<div class="field"><label>لمن يصل</label>' + (who.length > 2 ? '<div class="row small"><button type="button" class="link" data-act="remAll">اختيار الكل</button></div>' : '') + '<div class="chips">' + who.map(function (k) { return '<label class="chip"><input type="checkbox" class="sr remto" value="' + esc(k) + '">' + esc(K.nmFull(k)) + (k === S.uid ? ' (أنا)' : '') + '</label>'; }).join('') + '</div></div>' +
+    '<div class="f2">' + fld('rm-when', 'متى', '<select id="rm-when">' + opts([['now', 'الآن'], ['at', 'في وقت محدد']], 'now') + '</select>') + fld('rm-due', 'الوقت', '<input id="rm-due" type="datetime-local" value="' + K.localInput(3600000) + '" disabled>') + '</div>' +
+    '<div class="small muted">يظهر التنبيه في «التنبيهات» عند كل شخص في الوقت المحدد، وكإشعار على جهازه إن فعّل إشعارات الجهاز.</div>' +
+    '<div id="rm-err"></div><div class="actions"><button class="btn gold" data-act="remSave">إرسال</button><button class="btn" data-act="close">إلغاء</button></div>');
+};
+A.remAll = function () { Array.prototype.forEach.call(document.querySelectorAll('.remto'), function (i) { i.checked = true; i.parentNode.classList.add('on'); }); };
+EXT.onChange.push(function (ev) {
+  if (ev.target.classList && ev.target.classList.contains('remto')) ev.target.parentNode.classList.toggle('on', ev.target.checked);
+  if (ev.target.id === 'rm-when') document.getElementById('rm-due').disabled = ev.target.value !== 'at';
+});
+A.remSave = function () {
+  var to = Array.prototype.map.call(document.querySelectorAll('.remto:checked'), function (i) { return i.value; });
+  var due = val('rm-when') === 'at' ? K.localToIso(val('rm-due')) : '';
+  K.act('reminderCreate', { text: val('rm-text'), recipients: to, due: due }, due ? 'جُدول التنبيه' : 'أُرسل التنبيه').then(K.closeModal, function () {});
+};
+A.remCancel = function (el) { K.act('reminderCancel', { id: el.dataset.id }, 'أُلغي التنبيه').catch(function () {}); };
+A.notifyOn = function () { try { Notification.requestPermission().then(function () { K.render(); }); } catch (e) {} };
+
+/* إشعار على الجهاز وصوت قصير عند وصول تنبيه جديد */
+var lastAlertId = null;
+EXT.afterLoad.push(function () {
+  var list = F().alerts || [], top = list.length ? list[0].id : 0;
+  if (lastAlertId !== null && top > lastAlertId) {
+    var fresh = list.filter(function (a) { return a.id > lastAlertId && !a.read; });
+    fresh.slice(0, 3).forEach(function (a) {
+      try { if ('Notification' in window && Notification.permission === 'granted' && document.visibilityState !== 'visible') new Notification('خلدون جميل', { body: a.text, icon: '/logo-mark.png', tag: 'kg-' + a.id }); } catch (e) {}
+    });
+    if (fresh.length) {
+      try { var ac = new (window.AudioContext || window.webkitAudioContext)(), o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = 880; g.gain.value = 0.06; o.connect(g); g.connect(ac.destination); o.start(); o.stop(ac.currentTime + 0.18); } catch (e) {}
+      if (K.toast) K.toast(fresh[0].text);
+    }
+  }
+  lastAlertId = top;
+});
 
 A.view = (function (orig) { return function (el) { invalidate(); orig(el); }; })(A.view);
 })();

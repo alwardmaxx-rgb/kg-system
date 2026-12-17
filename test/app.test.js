@@ -50,8 +50,8 @@ async function login(u) { const c = new Client(); const r = await c.req('POST', 
     const e2 = await mk('emp2', 'موظف ب', 'employee', 'صنعاء', mgr);
     const ag = await mk('agt', 'وكيل', 'agent', 'خارجي', null, ['تركيا']);
     const E1 = await login('emp1'), E2 = await login('emp2'), MG = await login('mgr');
-    await gm.act('rateSet', { currency: 'USD', branch: '*', buy: 530, sell: 535 });
-    await gm.act('rateSet', { currency: 'SAR', branch: '*', buy: 140, sell: 142 });
+    await gm.act('rateSet', { currency: 'YER', branch: '*', buy: 530, sell: 535 });
+    await gm.act('rateSet', { currency: 'SAR', branch: '*', buy: 3.73239, sell: 3.83 });
     await gm.act('commRuleSave', { country: 'تركيا', method: 'cash', currency: 'USD', minAmt: '0', maxAmt: '', fixed: '15', pct: 0, minFee: '0' });
     await gm.act('commRuleSave', { country: 'تركيا', method: 'bank', currency: 'USD', minAmt: '0', maxAmt: '', fixed: '25', pct: 0, minFee: '0' });
     await gm.act('agentSave', { id: ag, country: 'تركيا', comm: {}, creditUsd: 0, active: true });
