@@ -229,3 +229,67 @@ tbody tr:last-child td{border-bottom:0}
 .login .brand{display:none}
 .login .tag{text-align:center;color:var(--muted);margin:-6px 0 0;font-size:13px}
 @media (prefers-reduced-motion:no-preference){.arch .glass path.pane{animation:glow 1.4s ease-out both}.arch .glass path.pane:nth-child(2n){animation-delay:.12s}@keyframes glow{from{opacity:0}to{opacity:.92}}}
+
+/* ================= الهاتف: شريط علوي، قائمة جانبية منزلقة، وشريط أقسام سفلي ================= */
+.mbar,.tabbar,.navscrim,.mclose{display:none}
+@media (max-width:860px){
+  .app{display:block;min-height:100vh;padding-bottom:calc(70px + env(safe-area-inset-bottom))}
+  .mbar{display:flex;align-items:center;gap:10px;position:sticky;top:0;z-index:30;padding:10px 14px;padding-top:calc(10px + env(safe-area-inset-top));
+    background:color-mix(in srgb,var(--side) 92%,transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+  .mtitle{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.25}
+  .mtitle b{font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .mtitle span{font-size:11px;color:var(--muted)}
+  .mbar .mark.sm{width:34px;height:34px;flex:0 0 34px}
+  .mbtn{position:relative;width:42px;height:42px;flex:0 0 42px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--text);display:grid;place-items:center;cursor:pointer;font-size:22px}
+  .mbtn .dot{position:absolute;top:8px;inset-inline-end:8px;width:8px;height:8px;border-radius:99px;background:var(--bad)}
+  /* القائمة الجانبية تنزلق من اليمين */
+  aside{position:fixed;inset-block:0;inset-inline-start:0;z-index:50;width:min(86vw,320px);max-width:none;flex:none;padding:16px 14px calc(16px + env(safe-area-inset-bottom));
+    overflow-y:auto;transform:translateX(105%);transition:transform .22s ease;box-shadow:0 0 40px rgba(0,0,0,.45);gap:14px}
+  [dir=ltr] aside{transform:translateX(-105%)}
+  .navopen aside{transform:none}
+  .navscrim{display:block;position:fixed;inset:0;z-index:45;background:rgba(0,0,0,.5);opacity:0;pointer-events:none;transition:opacity .2s}
+  .navopen .navscrim{opacity:1;pointer-events:auto}
+  aside .brand{align-items:center}
+  .mclose{display:grid;margin-inline-start:auto;width:36px;height:36px;flex:0 0 36px;font-size:22px}
+  aside nav{flex-direction:column;overflow:visible;gap:2px;padding:0}
+  aside nav button{flex:none;min-height:46px;background:transparent;white-space:normal}
+  .navsep{display:block}
+  .me{flex-direction:column;align-items:stretch;flex-wrap:nowrap;padding-top:12px;margin-top:8px}
+  .me>div{flex:none}
+  .me .btn{width:100%;justify-content:center;min-height:42px}
+  /* شريط الأقسام السفلي */
+  nav.tabbar{display:flex;flex-direction:row;position:fixed;inset-inline:0;bottom:0;z-index:30;gap:2px;padding:6px 6px calc(6px + env(safe-area-inset-bottom));
+    background:color-mix(in srgb,var(--side) 94%,transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-top:1px solid var(--line)}
+  nav.tabbar button{position:relative;flex:1;min-width:0;min-height:54px;border:0;background:transparent;color:var(--muted);border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;cursor:pointer;font:inherit;font-size:11px;font-weight:500}
+  .tabbar button span{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  nav.tabbar button.on{color:var(--gold);background:var(--tint)}
+  nav.tabbar button.on::before{display:none}
+  nav.tabbar button:hover{background:var(--surface2)}
+  main>.top:first-child>h1,main>.top:first-child>.sp>h1{display:none}
+  main>.top:first-child:not(:has(*:not(h1))){display:none}
+  .tabbar .badge{position:absolute;top:4px;inset-inline-end:calc(50% - 22px);min-width:17px;height:17px;padding:0 4px;border-radius:99px;background:var(--bad);color:#fff;font-size:10px;font-style:normal;display:grid;place-items:center}
+  /* المحتوى */
+  main{padding:14px 12px 20px;min-width:0}
+  main>.top:first-child h1,main .top h1{font-size:22px}
+  .top{gap:8px;margin-bottom:12px}
+  .top .sp{flex:1 1 100%}
+  .top>.btn,.top>select{flex:1 1 auto}
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .kpi{padding:12px}
+  .pills{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px;margin-inline:-12px;padding-inline:12px}
+  .pills::-webkit-scrollbar{display:none}
+  .pills .pill{flex:0 0 auto}
+  .f2,.f3{grid-template-columns:1fr}
+  .tablebox{margin-inline:-2px}
+  table{font-size:13px}
+  th,td{padding:9px 10px;white-space:nowrap}
+  td .btn.sm{min-height:34px}
+  .item{padding:12px}
+  .modal{width:100%;max-width:none;border-radius:20px 20px 0 0;max-height:92vh;overflow-y:auto;padding:16px 14px calc(16px + env(safe-area-inset-bottom))}
+  .scrim{align-items:flex-end;padding:0;z-index:60}
+  .actions{position:sticky;bottom:calc(-16px - env(safe-area-inset-bottom));background:var(--surface);padding-top:10px;padding-bottom:calc(6px + env(safe-area-inset-bottom));margin-inline:-14px;padding-inline:14px}
+  .actions .btn{flex:1 1 auto}
+  .chips{gap:6px}
+  input,select,textarea{font-size:16px} /* يمنع تكبير الصفحة تلقائياً في آيفون */
+}
+@media (max-width:860px) and (prefers-reduced-motion:reduce){aside,.navscrim{transition:none}}

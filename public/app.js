@@ -20,6 +20,16 @@ function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function
 function fmt(iso) { if (!iso) return '—'; return new Date(iso).toLocaleString('ar', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); }
 function fmtDur(ms) { if (ms == null || isNaN(ms)) return '—'; var m = Math.round(ms / 60000); if (m < 60) return m + ' د'; var h = Math.floor(m / 60), r = m % 60; if (h < 48) return h + ' س' + (r ? ' ' + r + ' د' : ''); return Math.round(h / 24) + ' يوم'; }
 /* في القوائم: الاسم مع اسم المستخدم والفرع حتى يُعرف الشخص حتى لو تشابهت الأسماء */
+var ICO = (function () {
+  var sv = function (d) { return '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>'; };
+  return {
+    menu: sv('<path d="M4 7h16M4 12h16M4 17h16"/>'),
+    home: sv('<path d="M4 11.5 12 5l8 6.5"/><path d="M6.5 10v9h11v-9"/>'),
+    tasks: sv('<rect x="4.5" y="4.5" width="15" height="15" rx="3"/><path d="m8.5 12 2.5 2.5 4.5-5"/>'),
+    board: sv('<path d="M5 6.5h14v9H10l-4 3v-3H5z"/>'),
+    alerts: sv('<path d="M7 16V11a5 5 0 0 1 10 0v5l1.5 2h-13z"/><path d="M10.5 20.5a1.8 1.8 0 0 0 3 0"/>')
+  };
+})();
 function nmFull(id) { var m = S.members[id]; if (!m) return nm(id); return (m.label || m.username) + ' — ' + (m.username || ROLES[m.role] || '') + (m.branch ? ' · ' + m.branch : ''); }
 /* الاسم في كل البرنامج: إن تشابه اسمان يُضاف اسم المستخدم (أو الفرع) حتى يُعرف كل شخص */
 function nm(id) {
@@ -128,11 +138,20 @@ function render() {
   var core = { home: renderHome, tasks: renderTasks, board: renderBoard, reports: renderReports, team: renderTeam };
   var body = (core[S.view] || EXT.views[S.view])();
   var keep = S._lastView === S.view ? snapshot(root) : null; S._lastView = S.view;
-  root.innerHTML = '<div class="app"><aside><div class="brand"><div class="mark" aria-hidden="true"></div><div><b>خلدون جميل</b><span>النظام الداخلي</span></div></div><nav aria-label="الأقسام">' +
+  var flat = nav.filter(function (n) { return n[0] !== '-'; });
+  var cur = flat.find(function (n) { return n[0] === S.view; });
+  var tabs = ['home', 'tasks', 'board', 'alerts'].map(function (k) { return flat.find(function (n) { return n[0] === k; }); }).filter(Boolean).slice(0, 4);
+  var moreBadge = flat.filter(function (n) { return tabs.indexOf(n) < 0; }).reduce(function (a, n) { return a + (Number(n[2]) || 0); }, 0);
+  root.innerHTML = '<div class="app' + (S.navOpen ? ' navopen' : '') + '">' +
+    '<header class="mbar"><button class="mbtn" data-act="menu" aria-label="القائمة" aria-expanded="' + !!S.navOpen + '">' + ICO.menu + (moreBadge ? '<i class="dot"></i>' : '') + '</button><div class="mtitle"><b>' + esc(cur ? cur[1] : '') + '</b><span>خلدون جميل</span></div><div class="mark sm" aria-hidden="true"></div></header>' +
+    '<div class="navscrim" data-act="menu" aria-hidden="true"></div>' +
+    '<aside><div class="brand"><div class="mark" aria-hidden="true"></div><div><b>خلدون جميل</b><span>النظام الداخلي</span></div><button class="mbtn mclose" data-act="menu" aria-label="إغلاق القائمة">×</button></div><nav aria-label="الأقسام">' +
     nav.map(function (n) { if (n[0] === '-') return '<div class="navsep">' + esc(n[1]) + '</div>'; return '<button data-act="view" data-v="' + n[0] + '" class="' + (S.view === n[0] ? 'on' : '') + '"><span>' + n[1] + '</span>' + (n[2] ? '<span class="badge">' + n[2] + '</span>' : '') + '</button>'; }).join('') +
     '</nav><div class="me"><div><b>' + esc(nm(S.uid)) + '</b><div class="muted small">' + esc(ROLES[r] || '') + (m.branch ? '، فرع ' + esc(m.branch) : '') + '</div></div>' +
     '<button class="btn sm" data-act="theme">' + (S.theme === 'light' ? 'الوضع الليلي' : 'الوضع الفاتح') + '</button><button class="btn sm" data-act="pwd">تغيير كلمة المرور</button><button class="btn sm" data-act="logout">تسجيل الخروج</button></div></aside><main>' +
-    (S.offline ? '<div class="notice">انقطع الاتصال بالخادم. البيانات المعروضة قد لا تكون محدّثة، وستُحدَّث تلقائياً عند عودة الاتصال.</div>' : '') + body + '</main></div>';
+    (S.offline ? '<div class="notice">انقطع الاتصال بالخادم. البيانات المعروضة قد لا تكون محدّثة، وستُحدَّث تلقائياً عند عودة الاتصال.</div>' : '') + body + '</main>' +
+    '<nav class="tabbar" aria-label="أقسام سريعة">' + tabs.map(function (n) { return '<button data-act="view" data-v="' + n[0] + '" class="' + (S.view === n[0] ? 'on' : '') + '">' + (ICO[n[0]] || '') + '<span>' + esc({ home: 'لوحتي', tasks: 'المهام', board: 'الطلبات', alerts: 'التنبيهات' }[n[0]] || n[1]) + '</span>' + (n[2] ? '<i class="badge">' + n[2] + '</i>' : '') + '</button>'; }).join('') +
+    '<button data-act="menu" class="' + (cur && tabs.indexOf(cur) < 0 ? 'on' : '') + '">' + ICO.menu + '<span>المزيد</span>' + (moreBadge ? '<i class="badge">' + moreBadge + '</i>' : '') + '</button></nav></div>';
   if (keep) restore(root, keep);
 }
 /* التحديث التلقائي يعيد رسم الشاشة: نحفظ ما كتبه المستخدم في الحقول ومكان المؤشر والتمرير ثم نعيده */
@@ -419,7 +438,8 @@ function localToIso(v) { return v ? new Date(v).toISOString() : null; }
 /* ---------- الأفعال ---------- */
 var A = {
   retry: function () { S.offline = false; loadState(); },
-  view: function (el) { S.view = el.dataset.v; try { history.replaceState(null, '', '#' + S.view); } catch (e) {} render(); },
+  menu: function () { S.navOpen = !S.navOpen; render(); },
+  view: function (el) { S.view = el.dataset.v; S.navOpen = false; window.scrollTo(0, 0); try { history.replaceState(null, '', '#' + S.view); } catch (e) {} render(); },
   theme: function () { S.theme = S.theme === 'light' ? 'dark' : 'light'; try { localStorage.setItem('kg-theme', S.theme); } catch (e) {} render(); },
   logout: async function () { try { await post('/api/logout', {}); } catch (e) {} stopEvents(); S.phase = 'login'; S.members = {}; S.tasks = []; S.cards = []; S.fin = {}; render(); },
   pwd: pwdModal,
