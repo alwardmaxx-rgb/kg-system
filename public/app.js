@@ -21,7 +21,14 @@ function fmt(iso) { if (!iso) return '—'; return new Date(iso).toLocaleString(
 function fmtDur(ms) { if (ms == null || isNaN(ms)) return '—'; var m = Math.round(ms / 60000); if (m < 60) return m + ' د'; var h = Math.floor(m / 60), r = m % 60; if (h < 48) return h + ' س' + (r ? ' ' + r + ' د' : ''); return Math.round(h / 24) + ' يوم'; }
 /* في القوائم: الاسم مع اسم المستخدم والفرع حتى يُعرف الشخص حتى لو تشابهت الأسماء */
 function nmFull(id) { var m = S.members[id]; if (!m) return nm(id); return (m.label || m.username) + ' — ' + (m.username || ROLES[m.role] || '') + (m.branch ? ' · ' + m.branch : ''); }
-function nm(id) { if (!id) return '—'; if (String(id).indexOf('c:') === 0) return 'العميل عبر التطبيق'; if (id === 'system') return 'النظام'; var m = S.members[id]; return (m && (m.label || m.username)) || 'مستخدم'; }
+/* الاسم في كل البرنامج: إن تشابه اسمان يُضاف اسم المستخدم (أو الفرع) حتى يُعرف كل شخص */
+function nm(id) {
+  if (!id) return '—'; if (String(id).indexOf('c:') === 0) return 'العميل عبر التطبيق'; if (id === 'system') return 'النظام';
+  var m = S.members[id]; if (!m) return 'مستخدم';
+  var l = m.label || m.username;
+  var dup = Object.keys(S.members).some(function (k) { return k !== id && S.members[k].label === m.label; });
+  return dup ? l + ' (' + (m.username || m.branch || '') + ')' : l;
+}
 function me() { return S.members[S.uid] || null; }
 function role() { return KG.roleOf(S.members, S.uid); }
 function isGM() { return role() === 'gm'; }

@@ -152,7 +152,8 @@ function stateFor(uid) {
   for (const id of Object.keys(members)) {
     const m = members[id];
     mem[id] = { label: m.label, role: m.role, branch: m.branch, managerId: m.managerId || null, specialties: m.specialties || [], active: m.active !== false, hide: m.hide || [] };
-    if (r === 'gm') { mem[id].username = creds[id].username; mem[id].createdAt = m.createdAt; }
+    if (r && r !== 'agent') mem[id].username = creds[id].username; // لتمييز الأسماء المتشابهة
+    if (r === 'gm') mem[id].createdAt = m.createdAt;
   }
   return {
     me: uid,
