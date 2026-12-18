@@ -927,8 +927,8 @@ EXT.views.alerts = function () {
   var perm = ('Notification' in window) ? Notification.permission : 'unsupported';
   var h = '<div class="top"><div class="sp"><h1>التنبيهات</h1></div>' + (perm === 'default' ? '<button class="btn" data-act="notifyOn">تفعيل إشعارات الجهاز</button> ' : '') + '<button class="btn gold" data-act="remM">+ تنبيه للفريق</button></div>';
   var pending = rem.filter(function (r) { return !r.sentAt; });
-  if (pending.length) h += '<h2 style="margin:6px 0 10px">تنبيهات مجدولة</h2><div class="list">' + pending.map(function (r) {
-    return '<div class="item"><div class="row"><b class="sp">' + esc(r.text) + '</b><span class="pill s-wait">' + K.fmt(r.due) + '</span></div><div class="row small muted"><span class="sp">إلى: ' + esc(r.recipients.map(K.nm).join('، ')) + (r.createdBy !== S.uid ? ' · من ' + esc(K.nm(r.createdBy)) : '') + '</span><button class="btn sm" data-act="remCancel" data-id="' + esc(r.id) + '">إلغاء</button></div></div>';
+  if (pending.length) h += '<h2 style="margin:6px 0 10px">تنبيهات مجدولة ومتكررة</h2><div class="list">' + pending.map(function (r) {
+    return '<div class="item"><div class="row"><b class="sp">' + esc(r.text) + '</b>' + (r.repeat ? '<span class="pill s-ok">🔁 ' + esc(repeatLabel(r.repeat)) + '</span>' : '') + '<span class="pill s-wait">' + (r.repeat ? 'التالي: ' : '') + K.fmt(r.due) + '</span></div><div class="row small muted"><span class="sp">إلى: ' + esc(r.recipients.map(K.nm).join('، ')) + (r.createdBy !== S.uid ? ' · من ' + esc(K.nm(r.createdBy)) : '') + '</span><button class="btn sm" data-act="remCancel" data-id="' + esc(r.id) + '">' + (r.repeat ? 'إيقاف التكرار' : 'إلغاء') + '</button></div></div>';
   }).join('') + '</div><h2 style="margin:18px 0 10px">ما وصلك</h2>';
   return h + (list.length ? '<div class="list">' + list.map(function (a) { return '<div class="item' + (a.read ? '' : ' unread') + '"><div>' + esc(a.text) + '</div><div class="small muted">' + K.fmt(a.at) + '</div></div>'; }).join('') + '</div>' : '<div class="empty">لا تنبيهات</div>');
 };
@@ -937,19 +937,35 @@ A.remM = function () {
   S.modal = { type: 'rem' };
   K.openModal(K.head('تنبيه للفريق') + fld('rm-text', 'نص التنبيه', '<textarea id="rm-text" maxlength="500" placeholder="مثلاً: اجتماع الفرع الساعة 10، أو: حدّثوا أسعار الريال قبل الظهر"></textarea>') +
     '<div class="field"><label>لمن يصل</label>' + (who.length > 2 ? '<div class="row small"><button type="button" class="link" data-act="remAll">اختيار الكل</button></div>' : '') + '<div class="chips">' + who.map(function (k) { return '<label class="chip"><input type="checkbox" class="sr remto" value="' + esc(k) + '">' + esc(K.nmFull(k)) + (k === S.uid ? ' (أنا)' : '') + '</label>'; }).join('') + '</div></div>' +
-    '<div class="f2">' + fld('rm-when', 'متى', '<select id="rm-when">' + opts([['now', 'الآن'], ['at', 'في وقت محدد']], 'now') + '</select>') + fld('rm-due', 'الوقت', '<input id="rm-due" type="datetime-local" value="' + K.localInput(3600000) + '" disabled>') + '</div>' +
+    '<div class="f2">' + fld('rm-when', 'متى', '<select id="rm-when">' + opts([['now', 'الآن'], ['at', 'مرة واحدة في وقت محدد'], ['daily', 'يتكرر كل يوم'], ['days', 'يتكرر في أيام محددة'], ['monthly', 'يتكرر كل شهر']], 'now') + '</select>') +
+      '<div id="rm-at-box" hidden>' + fld('rm-due', 'الوقت', '<input id="rm-due" type="datetime-local" value="' + K.localInput(3600000) + '">') + '</div>' +
+      '<div id="rm-time-box" hidden>' + fld('rm-time', 'الساعة', '<input id="rm-time" type="time" value="09:00">') + '</div></div>' +
+    '<div class="field" id="rm-days-box" hidden><label>الأيام</label><div class="chips">' + [6, 0, 1, 2, 3, 4, 5].map(function (i) { return '<label class="chip"><input type="checkbox" class="sr rmday" value="' + i + '">' + WEEK[i] + '</label>'; }).join('') + '</div></div>' +
+    '<div id="rm-dom-box" hidden>' + fld('rm-dom', 'يوم الشهر', '<select id="rm-dom">' + opts(Array.from({ length: 31 }, function (_, i) { return [String(i + 1), String(i + 1)]; }), String(new Date().getDate())) + '</select>', 'إن كان الشهر أقصر يصل في آخر يوم منه') + '</div>' +
     '<div class="small muted">يظهر التنبيه في «التنبيهات» عند كل شخص في الوقت المحدد، وكإشعار على جهازه إن فعّل إشعارات الجهاز.</div>' +
     '<div id="rm-err"></div><div class="actions"><button class="btn gold" data-act="remSave">إرسال</button><button class="btn" data-act="close">إلغاء</button></div>');
 };
+var WEEK = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+function repeatLabel(rp) {
+  var t = ('0' + rp.h).slice(-2) + ':' + ('0' + rp.mi).slice(-2);
+  if (rp.kind === 'daily') return 'كل يوم ' + t;
+  if (rp.kind === 'days') return rp.days.map(function (d) { return WEEK[d]; }).join('، ') + ' ' + t;
+  return 'يوم ' + rp.dom + ' من كل شهر ' + t;
+}
 A.remAll = function () { Array.prototype.forEach.call(document.querySelectorAll('.remto'), function (i) { i.checked = true; i.parentNode.classList.add('on'); }); };
 EXT.onChange.push(function (ev) {
   if (ev.target.classList && ev.target.classList.contains('remto')) ev.target.parentNode.classList.toggle('on', ev.target.checked);
-  if (ev.target.id === 'rm-when') document.getElementById('rm-due').disabled = ev.target.value !== 'at';
+  if (ev.target.classList && ev.target.classList.contains('rmday')) ev.target.parentNode.classList.toggle('on', ev.target.checked);
+  if (ev.target.id === 'rm-when') {
+    var v = ev.target.value, show = function (id, on) { var e = document.getElementById(id); if (e) e.hidden = !on; };
+    show('rm-at-box', v === 'at'); show('rm-time-box', v === 'daily' || v === 'days' || v === 'monthly'); show('rm-days-box', v === 'days'); show('rm-dom-box', v === 'monthly');
+  }
 });
 A.remSave = function () {
   var to = Array.prototype.map.call(document.querySelectorAll('.remto:checked'), function (i) { return i.value; });
-  var due = val('rm-when') === 'at' ? K.localToIso(val('rm-due')) : '';
-  K.act('reminderCreate', { text: val('rm-text'), recipients: to, due: due }, due ? 'جُدول التنبيه' : 'أُرسل التنبيه').then(K.closeModal, function () {});
+  var w = val('rm-when'), due = w === 'at' ? K.localToIso(val('rm-due')) : '', repeat = null;
+  if (w === 'daily' || w === 'days' || w === 'monthly') repeat = { kind: w, time: val('rm-time'), days: Array.prototype.map.call(document.querySelectorAll('.rmday:checked'), function (i) { return Number(i.value); }), dom: Number(val('rm-dom')), off: -new Date().getTimezoneOffset() };
+  K.act('reminderCreate', { text: val('rm-text'), recipients: to, due: due, repeat: repeat }, repeat ? 'حُفظ التنبيه المتكرر' : due ? 'جُدول التنبيه' : 'أُرسل التنبيه').then(K.closeModal, function () {});
 };
 A.remCancel = function (el) { K.act('reminderCancel', { id: el.dataset.id }, 'أُلغي التنبيه').catch(function () {}); };
 A.notifyOn = function () { try { Notification.requestPermission().then(function () { K.render(); }); } catch (e) {} };

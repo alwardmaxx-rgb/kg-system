@@ -225,7 +225,8 @@ module.exports = function createFinance(ctx) {
   /* ---------- العملات (تضيفها الإدارة وتوقفها) ---------- */
   function currencyList() { return setting('currencies', KG.DEFAULT_CURRENCIES); }
   KG.setCurrencies(currencyList());
-  for (const sql of ["ALTER TABLE comm_rules ADD COLUMN from_country TEXT NOT NULL DEFAULT '*'", 'ALTER TABLE transfers ADD COLUMN from_country TEXT']) {
+  for (const sql of ["ALTER TABLE comm_rules ADD COLUMN from_country TEXT NOT NULL DEFAULT '*'", 'ALTER TABLE transfers ADD COLUMN from_country TEXT',
+    'ALTER TABLE reminders ADD COLUMN repeat TEXT', 'ALTER TABLE reminders ADD COLUMN last_sent TEXT']) {
     try { db.exec(sql); } catch (e) { /* العمود موجود */ }
   }
 
@@ -1111,12 +1112,28 @@ module.exports = function createFinance(ctx) {
       const to = [...new Set((Array.isArray(p.recipients) ? p.recipients : []).map(String))];
       if (!to.length) fail('اختر من يصله التنبيه');
       for (const r of to) if (!allowed.includes(r)) fail('لا يمكنك إرسال تنبيه إلى ' + label(r), 403);
-      let due = p.due ? new Date(p.due) : new Date();
-      if (isNaN(due.getTime())) fail('الوقت غير صحيح');
-      if (due.getTime() > Date.now() + 366 * 864e5) fail('الوقت بعيد جداً');
-      if (due.getTime() < Date.now()) due = new Date();
+      let due, repeat = null;
+      if (p.repeat && p.repeat.kind) {
+        // تكرار مثل منبّه الجوال: كل يوم، أو أيام محددة من الأسبوع، أو يوم محدد من كل شهر، في ساعة محددة بتوقيت المرسل
+        const k = p.repeat.kind;
+        if (!['daily', 'days', 'monthly'].includes(k)) fail('نوع التكرار غير صحيح');
+        const m = /^(\d{1,2}):(\d{2})$/.exec(String(p.repeat.time || ''));
+        if (!m || +m[1] > 23 || +m[2] > 59) fail('اكتب الساعة مثل 09:00');
+        const days = k === 'days' ? [...new Set((p.repeat.days || []).map(Number))].filter((d) => d >= 0 && d <= 6) : [];
+        if (k === 'days' && !days.length) fail('اختر يوماً واحداً على الأقل');
+        const dom = k === 'monthly' ? Number(p.repeat.dom) : null;
+        if (k === 'monthly' && !(dom >= 1 && dom <= 31)) fail('اختر يوم الشهر من 1 إلى 31');
+        const off = Number(p.repeat.off); // دقائق شرق غرينتش لجهاز المرسل
+        repeat = { kind: k, h: +m[1], mi: +m[2], days, dom, off: off >= -720 && off <= 840 ? off : 180 };
+        due = nextOccurrence(repeat, Date.now());
+      } else {
+        due = p.due ? new Date(p.due) : new Date();
+        if (isNaN(due.getTime())) fail('الوقت غير صحيح');
+        if (due.getTime() > Date.now() + 366 * 864e5) fail('الوقت بعيد جداً');
+        if (due.getTime() < Date.now()) due = new Date();
+      }
       const id = rid();
-      db.prepare('INSERT INTO reminders (id, created_by, recipients, text, due, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(id, uid, JSON.stringify(to), text, due.toISOString(), now());
+      db.prepare('INSERT INTO reminders (id, created_by, recipients, text, due, created_at, repeat) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, uid, JSON.stringify(to), text, due.toISOString(), now(), repeat ? JSON.stringify(repeat) : null);
       audit(uid, 'alert_create', id, to.map(label).join('، ') + ' · ' + due.toISOString());
       deliverReminders();
       return { id };
@@ -1124,7 +1141,7 @@ module.exports = function createFinance(ctx) {
     reminderCancel(uid, p) {
       const r = db.prepare('SELECT * FROM reminders WHERE id = ?').get(String(p.id || ''));
       if (!r || (r.created_by !== uid && role(uid) !== 'gm')) fail('غير موجود', 404);
-      if (r.sent_at) fail('وصل التنبيه بالفعل');
+      if (r.sent_at && !r.repeat) fail('وصل التنبيه بالفعل');
       db.prepare('UPDATE reminders SET cancelled = 1 WHERE id = ?').run(r.id);
       return {};
     },
@@ -1234,8 +1251,8 @@ module.exports = function createFinance(ctx) {
       currencies: currencyList(),
       rates: db.prepare('SELECT currency, branch, buy, sell, updated_by AS updatedBy, updated_at AS updatedAt FROM rates').all(),
       alerts: db.prepare('SELECT id, at, text, ref, read FROM alerts WHERE user_id = ? ORDER BY id DESC LIMIT 40').all(uid),
-      reminders: db.prepare("SELECT id, created_by AS createdBy, recipients, text, due, sent_at AS sentAt FROM reminders WHERE cancelled = 0 AND (created_by = ? OR ? = 'gm') AND (sent_at IS NULL OR sent_at >= ?) ORDER BY due LIMIT 50")
-        .all(uid, r, new Date(Date.now() - 7 * 864e5).toISOString()).map((x) => Object.assign(x, { recipients: J(x.recipients, []) }))
+      reminders: db.prepare("SELECT id, created_by AS createdBy, recipients, text, due, sent_at AS sentAt, repeat, last_sent AS lastSent FROM reminders WHERE cancelled = 0 AND (created_by = ? OR ? = 'gm') AND (sent_at IS NULL OR sent_at >= ?) ORDER BY due LIMIT 50")
+        .all(uid, r, new Date(Date.now() - 7 * 864e5).toISOString()).map((x) => Object.assign(x, { recipients: J(x.recipients, []), repeat: J(x.repeat, null) }))
     };
     if (r === 'agent') {
       const ag = q.agent.get(uid);
@@ -1410,11 +1427,28 @@ module.exports = function createFinance(ctx) {
   }
 
   /* يرسل التنبيهات التي حان وقتها؛ يُستدعى كل نصف دقيقة. يعيد عدد ما أُرسل */
+  /* الموعد التالي لتنبيه متكرر بعد لحظة معيّنة */
+  function nextOccurrence(rp, after) {
+    const off = rp.off * 60000, base = new Date(after + off);
+    for (let d = 0; d < 400; d++) {
+      const y = base.getUTCFullYear(), mo = base.getUTCMonth(), day = base.getUTCDate() + d;
+      const local = new Date(Date.UTC(y, mo, day));
+      const last = new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth() + 1, 0)).getUTCDate();
+      const ok = rp.kind === 'daily' || (rp.kind === 'days' && rp.days.includes(local.getUTCDay())) ||
+        (rp.kind === 'monthly' && local.getUTCDate() === Math.min(rp.dom, last));
+      if (!ok) continue;
+      const t = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate(), rp.h, rp.mi) - off;
+      if (t > after) return new Date(t);
+    }
+    return new Date(after + 864e5);
+  }
   function deliverReminders() {
     const due = db.prepare('SELECT * FROM reminders WHERE sent_at IS NULL AND cancelled = 0 AND due <= ?').all(new Date().toISOString());
     for (const r of due) {
       for (const u of J(r.recipients, [])) if (members[u] && members[u].active !== false) alertUser(u, '🔔 ' + r.text + ' — من ' + label(r.created_by), 'rem:' + r.id);
-      db.prepare('UPDATE reminders SET sent_at = ? WHERE id = ?').run(now(), r.id);
+      const rp = J(r.repeat, null);
+      if (rp) db.prepare('UPDATE reminders SET due = ?, last_sent = ? WHERE id = ?').run(nextOccurrence(rp, Date.now()).toISOString(), now(), r.id);
+      else db.prepare('UPDATE reminders SET sent_at = ?, last_sent = ? WHERE id = ?').run(now(), now(), r.id);
     }
     return due.length;
   }
